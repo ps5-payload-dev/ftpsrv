@@ -16,7 +16,9 @@ along with this program; see the file COPYING. If not, see
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 
 /**
@@ -68,3 +70,24 @@ int io_pwrite(int fd, const void* buf, size_t n, off_t off);
  * their positions.
  **/
 int io_pcopy(int fd_in, int fd_out, off_t off_in, off_t off_out, size_t n);
+
+
+#ifdef __PROSPERO__
+typedef struct io_bfs_upload io_bfs_upload_t;
+
+/**
+ * Lock internal BFS files for upload and return whether they can be extended.
+ **/
+int io_bfs_prepare(int fd, bool from_start);
+
+/**
+ * Start a buffered writer for an eligible file. NULL selects ordinary writes.
+ **/
+io_bfs_upload_t *io_bfs_upload_start(int fd, int data_fd);
+int io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t size);
+
+/**
+ * Drain accepted data, verify its length and release the writer.
+ **/
+int io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected);
+#endif
