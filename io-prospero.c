@@ -12,11 +12,13 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.  */
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/mount.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -24,8 +26,27 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.  */
 
 
 #define BFS_ALIGNMENT 0x10000
+#define BFS_WRITE_BATCH (4 * IO_COPY_BUFSIZE)
 
 int sceFsBfsExtendFile(int fd, off_t size);
+
+
+struct io_bfs_upload {
+  int fd;
+  int data_fd;
+  pthread_t thread;
+  pthread_mutex_t mutex;
+  pthread_cond_t changed;
+  char *buffer;
+  size_t buffered;
+  char *pending;
+  size_t pending_size;
+  bool input_done;
+  int error;
+  off_t offset;
+  bool preallocate;
+  char storage[];
+};
 
 
 static int
@@ -78,35 +99,32 @@ io_bfs_prepare(int fd, bool from_start) {
 }
 
 
-int
-io_bfs_upload_flush(io_bfs_upload_t *upload, int fd) {
-  size_t size = upload->buffered;
+static int
+io_bfs_write_batch(io_bfs_upload_t *upload) {
+  int fd = upload->fd;
+  size_t size = upload->pending_size;
   off_t off = upload->offset;
   off_t aligned = size - size % BFS_ALIGNMENT;
   off_t reserved = 0;
-  bool fallback = false;
 
-  if(!size) {
-    return 0;
-  }
   if(off > INT64_MAX - (off_t)size) {
     errno = EFBIG;
     return -1;
   }
 
   // Reserve only bytes that have already arrived on the data connection.
-  if(aligned) {
+  if(upload->preallocate && aligned) {
     if(sceFsBfsExtendFile(fd, off + aligned)) {
       if(ftruncate(fd, off)) {
 	return -1;
       }
-      fallback = true;
+      upload->preallocate = false;
     } else {
       reserved = off + aligned;
     }
   }
 
-  if(io_nwrite(fd, upload->buffer, size)) {
+  if(io_nwrite(fd, upload->pending, size)) {
     int err = errno;
     if(reserved) {
       off_t written = lseek(fd, 0, SEEK_CUR);
@@ -119,10 +137,120 @@ io_bfs_upload_flush(io_bfs_upload_t *upload, int fd) {
   }
 
   upload->offset += size;
-  upload->buffered = 0;
-  if(fallback) {
-    free(upload->buffer);
-    upload->buffer = NULL;
+  return 0;
+}
+
+
+static void *
+io_bfs_writer(void *arg) {
+  io_bfs_upload_t *upload = arg;
+
+  pthread_mutex_lock(&upload->mutex);
+  for(;;) {
+    while(!upload->pending_size && !upload->input_done) {
+      pthread_cond_wait(&upload->changed, &upload->mutex);
+    }
+    if(!upload->pending_size) {
+      break;
+    }
+
+    pthread_mutex_unlock(&upload->mutex);
+    int error = io_bfs_write_batch(upload) ? errno : 0;
+    pthread_mutex_lock(&upload->mutex);
+    upload->error = error;
+    upload->pending_size = 0;
+    if(error) {
+      // Wake a receive blocked on input so it can report the write failure.
+      shutdown(upload->data_fd, SHUT_RD);
+    }
+    pthread_cond_signal(&upload->changed);
+  }
+  pthread_mutex_unlock(&upload->mutex);
+
+  return NULL;
+}
+
+
+io_bfs_upload_t *
+io_bfs_upload_start(int fd, int data_fd) {
+  io_bfs_upload_t *upload = calloc(1, sizeof(*upload) + 2 * BFS_WRITE_BATCH);
+  if(!upload) {
+    return NULL;
+  }
+
+  upload->fd = fd;
+  upload->data_fd = data_fd;
+  upload->buffer = upload->storage;
+  upload->pending = upload->storage + BFS_WRITE_BATCH;
+  upload->preallocate = true;
+
+  if(pthread_mutex_init(&upload->mutex, NULL)) {
+    goto fail;
+  }
+  if(pthread_cond_init(&upload->changed, NULL)) {
+    goto destroy_mutex;
+  }
+  if(pthread_create(&upload->thread, NULL, io_bfs_writer, upload)) {
+    goto destroy_cond;
+  }
+  return upload;
+
+destroy_cond:
+  pthread_cond_destroy(&upload->changed);
+destroy_mutex:
+  pthread_mutex_destroy(&upload->mutex);
+fail:
+  free(upload);
+  return NULL;
+}
+
+
+static int
+io_bfs_submit(io_bfs_upload_t *upload) {
+  pthread_mutex_lock(&upload->mutex);
+  while(upload->pending_size) {
+    pthread_cond_wait(&upload->changed, &upload->mutex);
+  }
+
+  int error = upload->error;
+  if(!error) {
+    // The writer owns the pending buffer until its entire batch is written.
+    char *next = upload->pending;
+    upload->pending = upload->buffer;
+    upload->buffer = next;
+    upload->pending_size = upload->buffered;
+    upload->buffered = 0;
+    pthread_cond_signal(&upload->changed);
+  }
+  pthread_mutex_unlock(&upload->mutex);
+
+  if(error) {
+    errno = error;
+    return -1;
+  }
+  return 0;
+}
+
+
+int
+io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t size) {
+  if(!upload) {
+    return io_nwrite(fd, buf, size);
+  }
+
+  const char *data = buf;
+
+  while(size) {
+    size_t room = BFS_WRITE_BATCH - upload->buffered;
+    size_t len = size < room ? size : room;
+    memcpy(upload->buffer + upload->buffered, data, len);
+    upload->buffered += len;
+    data += len;
+    size -= len;
+
+    if(upload->buffered == BFS_WRITE_BATCH && io_bfs_submit(upload)) {
+      return -1;
+    }
   }
 
   return 0;
@@ -130,21 +258,31 @@ io_bfs_upload_flush(io_bfs_upload_t *upload, int fd) {
 
 
 int
-io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t size) {
-  const char *data = buf;
-
-  while(upload->buffer && size) {
-    size_t room = IO_BFS_WRITE_BATCH - upload->buffered;
-    size_t len = size < room ? size : room;
-    memcpy(upload->buffer + upload->buffered, data, len);
-    upload->buffered += len;
-    data += len;
-    size -= len;
-
-    if(upload->buffered == IO_BFS_WRITE_BATCH && io_bfs_upload_flush(upload, fd)) {
-      return -1;
-    }
+io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected) {
+  if(!upload) {
+    return 0;
   }
 
-  return size ? io_nwrite(fd, data, size) : 0;
+  if(upload->buffered) {
+    io_bfs_submit(upload);
+  }
+  pthread_mutex_lock(&upload->mutex);
+  upload->input_done = true;
+  pthread_cond_signal(&upload->changed);
+  pthread_mutex_unlock(&upload->mutex);
+
+  pthread_join(upload->thread, NULL);
+  int error = upload->error;
+  if(!error && upload->offset != expected) {
+    error = EIO;
+  }
+  pthread_cond_destroy(&upload->changed);
+  pthread_mutex_destroy(&upload->mutex);
+  free(upload);
+
+  if(error) {
+    errno = error;
+    return -1;
+  }
+  return 0;
 }

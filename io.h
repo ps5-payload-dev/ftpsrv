@@ -73,19 +73,21 @@ int io_pcopy(int fd_in, int fd_out, off_t off_in, off_t off_out, size_t n);
 
 
 #ifdef __PROSPERO__
-#define IO_BFS_WRITE_BATCH (8 * IO_COPY_BUFSIZE)
-
-typedef struct io_bfs_upload {
-  char *buffer;
-  size_t buffered;
-  off_t offset;
-} io_bfs_upload_t;
+typedef struct io_bfs_upload io_bfs_upload_t;
 
 /**
  * Lock internal BFS files for upload and return whether they can be extended.
  **/
 int io_bfs_prepare(int fd, bool from_start);
 
+/**
+ * Start a buffered writer for an eligible file. NULL selects ordinary writes.
+ **/
+io_bfs_upload_t *io_bfs_upload_start(int fd, int data_fd);
 int io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t size);
-int io_bfs_upload_flush(io_bfs_upload_t *upload, int fd);
+
+/**
+ * Drain accepted data, verify its length and release the writer.
+ **/
+int io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected);
 #endif

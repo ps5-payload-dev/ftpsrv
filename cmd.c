@@ -800,7 +800,7 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   int len;
   int fd;
 #ifdef __PROSPERO__
-  io_bfs_upload_t upload = {0};
+  io_bfs_upload_t *upload = NULL;
 #endif
 
   env->data_offset = 0;
@@ -846,13 +846,13 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
 
 #ifdef __PROSPERO__
   if(bfs) {
-    upload.buffer = malloc(IO_BFS_WRITE_BATCH);
+    upload = io_bfs_upload_start(fd, env->data_fd);
   }
 #endif
 
   while((len=ftp_data_read(env, env->readbuf, env->readbuf_size)) > 0) {
 #ifdef __PROSPERO__
-    if(io_bfs_upload_write(&upload, fd, env->readbuf, len)) {
+    if(io_bfs_upload_write(upload, fd, env->readbuf, len)) {
 #else
     if(io_nwrite(fd, env->readbuf, len)) {
 #endif
@@ -863,7 +863,10 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
 
   int read_error = len < 0 ? errno : 0;
 #ifdef __PROSPERO__
-  if(io_bfs_upload_flush(&upload, fd)) {
+  bool sync_upload = upload != NULL;
+  int write_status = io_bfs_upload_finish(upload, off);
+  upload = NULL;
+  if(write_status) {
     goto transfer_error;
   }
 #endif
@@ -876,9 +879,21 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   }
 
 #ifdef __PROSPERO__
-  free(upload.buffer);
+  if(sync_upload) {
+    do {
+      err = fsync(fd);
+    } while(err && errno == EINTR);
+    if(err) {
+      goto transfer_error;
+    }
+  }
 #endif
-  close(fd);
+
+  err = close(fd);
+  fd = -1;
+  if(err) {
+    goto transfer_error;
+  }
   if(ftp_data_close(env)) {
     return ftp_perror(env);
   }
@@ -888,10 +903,12 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
 transfer_error:
   err = ftp_perror(env);
 #ifdef __PROSPERO__
-  free(upload.buffer);
+  io_bfs_upload_finish(upload, off);
 #endif
   ftp_data_close(env);
-  close(fd);
+  if(fd >= 0) {
+    close(fd);
+  }
   return err;
 }
 
