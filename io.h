@@ -16,7 +16,9 @@ along with this program; see the file COPYING. If not, see
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 
 /**
@@ -68,3 +70,22 @@ int io_pwrite(int fd, const void* buf, size_t n, off_t off);
  * their positions.
  **/
 int io_pcopy(int fd_in, int fd_out, off_t off_in, off_t off_out, size_t n);
+
+
+#ifdef __PROSPERO__
+#define IO_BFS_WRITE_BATCH (8 * IO_COPY_BUFSIZE)
+
+typedef struct io_bfs_upload {
+  char *buffer;
+  size_t buffered;
+  off_t offset;
+} io_bfs_upload_t;
+
+/**
+ * Lock internal BFS files for upload and return whether they can be extended.
+ **/
+int io_bfs_prepare(int fd, bool from_start);
+
+int io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t size);
+int io_bfs_upload_flush(io_bfs_upload_t *upload, int fd);
+#endif

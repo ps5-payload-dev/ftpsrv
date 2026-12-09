@@ -790,15 +790,18 @@ ftp_cmd_SIZE(ftp_env_t *env, const char* arg) {
 
 
 /**
- * Store recieved data in a given file.
+ * Store received data in a given file.
  **/
-int
-ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
+static int
+ftp_store(ftp_env_t *env, const char* arg, bool append) {
   off_t off = env->data_offset;
   char pathbuf[PATH_MAX];
   int err = 0;
-  size_t len;
+  int len;
   int fd;
+#ifdef __PROSPERO__
+  io_bfs_upload_t upload = {0};
+#endif
 
   env->data_offset = 0;
 
@@ -814,6 +817,15 @@ ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
   if((fd=open(pathbuf, O_CREAT | O_WRONLY, 0777)) < 0) {
     return ftp_perror(env);
   }
+
+#ifdef __PROSPERO__
+  int bfs = io_bfs_prepare(fd, !append && !off);
+  if(bfs < 0) {
+    err = ftp_perror(env);
+    close(fd);
+    return err;
+  }
+#endif
 
   if(lseek(fd, off, SEEK_CUR) < 0) {
     err = ftp_perror(env);
@@ -832,29 +844,61 @@ ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
     return err;
   }
 
+#ifdef __PROSPERO__
+  if(bfs) {
+    upload.buffer = malloc(IO_BFS_WRITE_BATCH);
+  }
+#endif
+
   while((len=ftp_data_read(env, env->readbuf, env->readbuf_size)) > 0) {
+#ifdef __PROSPERO__
+    if(io_bfs_upload_write(&upload, fd, env->readbuf, len)) {
+#else
     if(io_nwrite(fd, env->readbuf, len)) {
-      err = ftp_perror(env);
-      ftp_data_close(env);
-      close(fd);
-      return err;
+#endif
+      goto transfer_error;
     }
     off += len;
   }
 
+  int read_error = len < 0 ? errno : 0;
+#ifdef __PROSPERO__
+  if(io_bfs_upload_flush(&upload, fd)) {
+    goto transfer_error;
+  }
+#endif
+  if(read_error) {
+    errno = read_error;
+    goto transfer_error;
+  }
   if(ftruncate(fd, off)) {
-    err = ftp_perror(env);
-    ftp_data_close(env);
-    close(fd);
-    return err;
+    goto transfer_error;
   }
 
+#ifdef __PROSPERO__
+  free(upload.buffer);
+#endif
   close(fd);
   if(ftp_data_close(env)) {
     return ftp_perror(env);
   }
 
   return ftp_active_printf(env, "226 Data transfer complete\r\n");
+
+transfer_error:
+  err = ftp_perror(env);
+#ifdef __PROSPERO__
+  free(upload.buffer);
+#endif
+  ftp_data_close(env);
+  close(fd);
+  return err;
+}
+
+
+int
+ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
+  return ftp_store(env, arg, false);
 }
 
 
@@ -878,7 +922,7 @@ ftp_cmd_APPE(ftp_env_t *env, const char* arg) {
     env->data_offset = statbuf.st_size;
   }
 
-  return ftp_cmd_STOR(env, arg);
+  return ftp_store(env, arg, true);
 }
 
 
