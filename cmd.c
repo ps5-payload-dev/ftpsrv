@@ -790,7 +790,7 @@ ftp_cmd_SIZE(ftp_env_t *env, const char* arg) {
 
 
 /**
- * Store recieved data in a given file.
+ * Store received data in a given file.
  **/
 int
 ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
