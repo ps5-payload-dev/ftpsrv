@@ -155,14 +155,14 @@ main(int argc, char* argv[]) {
     }
   }
 
-  if(terminate_existing()) {
-    return EXIT_FAILURE;
-  }
-
   signal(SIGPIPE, SIG_IGN);
 
   if(ftp_stop_init()) {
     FTP_LOG_PERROR("pipe");
+    return EXIT_FAILURE;
+  }
+
+  if(terminate_existing()) {
     return EXIT_FAILURE;
   }
 

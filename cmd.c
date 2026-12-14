@@ -185,6 +185,20 @@ ftp_perror(ftp_env_t *env) {
 }
 
 
+#ifdef __PROSPERO__
+static int
+ftp_sync_perror(ftp_env_t *env, const char *action) {
+  char buf[255];
+
+  if(strerror_r(errno, buf, sizeof(buf))) {
+    strncpy(buf, "Unknown error", sizeof(buf));
+  }
+
+  return ftp_active_printf(env, "451 %s, durability sync failed: %s\r\n", action, buf);
+}
+#endif
+
+
 /**
  * Create an absolute path from the current working directory.
  **/
@@ -754,51 +768,12 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
 
   ftp_abspath(env, pathbuf, arg);
 #ifdef __PROSPERO__
-  int src_dirfd = -1;
-  int dst_dirfd = -1;
-  if(io_bfs_open_parent(env->rename_path, &src_dirfd) ||
-     io_bfs_open_parent(pathbuf, &dst_dirfd)) {
-    int saved = errno;
-    if(src_dirfd >= 0) {
-      close(src_dirfd);
-    }
-    if(dst_dirfd >= 0) {
-      close(dst_dirfd);
-    }
-    errno = saved;
-    return ftp_perror(env);
+  int sync_failed = 0;
+  if(io_bfs_rename(env->rename_path, pathbuf, &sync_failed)) {
+    return sync_failed ? ftp_sync_perror(env, "Path renamed") : ftp_perror(env);
   }
-#endif
-
+#else
   if(rename(env->rename_path, pathbuf)) {
-    int saved = errno;
-#ifdef __PROSPERO__
-    if(src_dirfd >= 0) {
-      close(src_dirfd);
-    }
-    if(dst_dirfd >= 0) {
-      close(dst_dirfd);
-    }
-#endif
-    errno = saved;
-    return ftp_perror(env);
-  }
-
-#ifdef __PROSPERO__
-  int sync_err = io_bfs_sync_dirfd(src_dirfd);
-  int sync_errno = errno;
-  if(!sync_err) {
-    sync_err = io_bfs_sync_dirfd(dst_dirfd);
-    sync_errno = errno;
-  }
-  if(src_dirfd >= 0) {
-    close(src_dirfd);
-  }
-  if(dst_dirfd >= 0) {
-    close(dst_dirfd);
-  }
-  if(sync_err) {
-    errno = sync_errno;
     return ftp_perror(env);
   }
 #endif
@@ -846,6 +821,7 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   int len;
   int fd;
 #ifdef __PROSPERO__
+  int dirfd = -1;
   io_bfs_upload_t *upload = NULL;
 #endif
 
@@ -860,15 +836,24 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   }
 
   ftp_abspath(env, pathbuf, arg);
+#ifdef __PROSPERO__
+  if((fd=io_bfs_open_store(pathbuf, O_CREAT | O_WRONLY, 0777, &dirfd)) < 0) {
+    return ftp_perror(env);
+  }
+#else
   if((fd=open(pathbuf, O_CREAT | O_WRONLY, 0777)) < 0) {
     return ftp_perror(env);
   }
+#endif
 
 #ifdef __PROSPERO__
   int bfs = io_bfs_prepare(fd, !append && !off);
   if(bfs < 0) {
     err = ftp_perror(env);
     close(fd);
+    if(dirfd >= 0) {
+      close(dirfd);
+    }
     return err;
   }
 #endif
@@ -876,17 +861,32 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   if(lseek(fd, off, SEEK_CUR) < 0) {
     err = ftp_perror(env);
     close(fd);
+#ifdef __PROSPERO__
+    if(dirfd >= 0) {
+      close(dirfd);
+    }
+#endif
     return err;
   }
 
   if(ftp_active_printf(env, "150 Opening data transfer\r\n")) {
     close(fd);
+#ifdef __PROSPERO__
+    if(dirfd >= 0) {
+      close(dirfd);
+    }
+#endif
     return -1;
   }
 
   if(ftp_data_open(env)) {
     err = ftp_perror(env);
     close(fd);
+#ifdef __PROSPERO__
+    if(dirfd >= 0) {
+      close(dirfd);
+    }
+#endif
     return err;
   }
 
@@ -925,7 +925,7 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
 
 #ifdef __PROSPERO__
   if(io_bfs_sync(fd)) {
-    goto transfer_error;
+    goto sync_error;
   }
 #endif
 
@@ -935,9 +935,12 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
     goto transfer_error;
   }
 #ifdef __PROSPERO__
-  char target[PATH_MAX];
-  if(!realpath(pathbuf, target) || io_bfs_sync_parent(target)) {
-    goto transfer_error;
+  if(io_bfs_sync_dirfd(dirfd)) {
+    goto sync_error;
+  }
+  if(dirfd >= 0) {
+    close(dirfd);
+    dirfd = -1;
   }
 #endif
   if(ftp_data_close(env)) {
@@ -945,6 +948,19 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   }
 
   return ftp_active_printf(env, "226 Data transfer complete\r\n");
+
+#ifdef __PROSPERO__
+sync_error:
+  err = ftp_sync_perror(env, "Data written");
+  ftp_data_close(env);
+  if(fd >= 0) {
+    close(fd);
+  }
+  if(dirfd >= 0) {
+    close(dirfd);
+  }
+  return err;
+#endif
 
 transfer_error:
   err = ftp_perror(env);
@@ -955,6 +971,11 @@ transfer_error:
   if(fd >= 0) {
     close(fd);
   }
+#ifdef __PROSPERO__
+  if(dirfd >= 0) {
+    close(dirfd);
+  }
+#endif
   return err;
 }
 
