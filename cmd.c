@@ -757,6 +757,12 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
+#ifdef __PROSPERO__
+  if(io_bfs_sync_parent(pathbuf)) {
+    return ftp_perror(env);
+  }
+#endif
+
   return ftp_active_printf(env, "226 Path renamed\r\n");
 }
 
@@ -863,7 +869,6 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
 
   int read_error = len < 0 ? errno : 0;
 #ifdef __PROSPERO__
-  bool sync_upload = upload != NULL;
   int write_status = io_bfs_upload_finish(upload, off);
   upload = NULL;
   if(write_status) {
@@ -879,13 +884,8 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   }
 
 #ifdef __PROSPERO__
-  if(sync_upload) {
-    do {
-      err = fsync(fd);
-    } while(err && errno == EINTR);
-    if(err) {
-      goto transfer_error;
-    }
+  if(io_bfs_sync(fd)) {
+    goto transfer_error;
   }
 #endif
 
@@ -894,6 +894,11 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   if(err) {
     goto transfer_error;
   }
+#ifdef __PROSPERO__
+  if(io_bfs_sync_parent(pathbuf)) {
+    goto transfer_error;
+  }
+#endif
   if(ftp_data_close(env)) {
     return ftp_perror(env);
   }

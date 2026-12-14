@@ -90,4 +90,14 @@ int io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t
  * Drain accepted data, verify its length and release the writer.
  **/
 int io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected);
+
+/**
+ * Flush file data and metadata when the descriptor points to the internal SSD.
+ **/
+int io_bfs_sync(int fd);
+
+/**
+ * Flush the destination parent directory when it resides on the internal SSD.
+ **/
+int io_bfs_sync_parent(const char *path);
 #endif

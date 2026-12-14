@@ -13,6 +13,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.  */
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -308,4 +310,77 @@ io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected) {
     return -1;
   }
   return 0;
+}
+
+
+int
+io_bfs_sync(int fd) {
+  int err;
+
+  if(!io_bfs_is_internal(fd)) {
+    return 0;
+  }
+
+  do {
+    err = fsync(fd);
+  } while(err && errno == EINTR);
+
+  return err;
+}
+
+
+int
+io_bfs_sync_parent(const char *path) {
+  char dir[PATH_MAX];
+  size_t len;
+  int dirfd;
+  int err = 0;
+
+  if(!path || !path[0]) {
+    return 0;
+  }
+
+  len = strlen(path);
+  while(len > 1 && path[len - 1] == '/') {
+    len--;
+  }
+
+  while(len > 0 && path[len - 1] != '/') {
+    len--;
+  }
+
+  if(len == 0) {
+    return 0;
+  }
+
+  if(len == 1) {
+    dir[0] = '/';
+    dir[1] = '\0';
+  } else {
+    len--;
+    if(len >= sizeof(dir)) {
+      return 0;
+    }
+    memcpy(dir, path, len);
+    dir[len] = '\0';
+  }
+
+  dirfd = open(dir, O_RDONLY | O_DIRECTORY);
+  if(dirfd < 0) {
+    return 0;
+  }
+
+  if(io_bfs_is_internal(dirfd)) {
+    do {
+      err = fsync(dirfd);
+    } while(err && errno == EINTR);
+    if(err && (errno == EINVAL || errno == EOPNOTSUPP || errno == ENOSYS)) {
+      err = 0;
+    }
+  }
+
+  int saved = errno;
+  close(dirfd);
+  errno = saved;
+  return err;
 }

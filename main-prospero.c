@@ -15,6 +15,7 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,8 +30,22 @@ along with this program; see the file COPYING. If not, see
 #include "log.h"
 
 
+static volatile sig_atomic_t stop_requested = 0;
+static pthread_t main_thread;
+
+
+static void
+on_sigterm(int sig) {
+  (void)sig;
+  stop_requested = 1;
+  if(!pthread_equal(pthread_self(), main_thread)) {
+    pthread_kill(main_thread, SIGTERM);
+  }
+}
+
+
 /**
- * Fint the pid of a process with the given name.
+ * Find the pid of a process with the given name.
  **/
 static pid_t
 find_pid(const char* name) {
@@ -45,6 +60,7 @@ find_pid(const char* name) {
     return -1;
   }
 
+  buf_size += buf_size / 4 + 4096;
   if(!(buf=malloc(buf_size))) {
     FTP_LOG_PERROR("malloc");
     return -1;
@@ -57,9 +73,17 @@ find_pid(const char* name) {
   }
 
   for(uint8_t *ptr=buf; ptr<(buf+buf_size);) {
+    if((size_t)((buf + buf_size) - ptr) < sizeof(int)) {
+      break;
+    }
     int ki_structsize = *(int*)ptr;
+    if(ki_structsize < 467 || (size_t)ki_structsize > (size_t)((buf + buf_size) - ptr)) {
+      break;
+    }
     pid_t ki_pid = *(pid_t*)&ptr[72];
-    char *ki_tdname = (char*)&ptr[447];
+    char ki_tdname[20];
+    memcpy(ki_tdname, &ptr[447], sizeof(ki_tdname) - 1);
+    ki_tdname[sizeof(ki_tdname) - 1] = '\0';
 
     ptr += ki_structsize;
     if(!strcmp(name, ki_tdname) && ki_pid != mypid) {
@@ -70,6 +94,39 @@ find_pid(const char* name) {
   free(buf);
 
   return pid;
+}
+
+
+/**
+ * Ask running ftpsrv instances to exit cleanly before falling back to SIGKILL.
+ **/
+static int
+terminate_existing(void) {
+  pid_t pid;
+
+  while((pid=find_pid("ftpsrv.elf")) > 0) {
+    if(kill(pid, SIGTERM) && errno != ESRCH) {
+      FTP_LOG_PERROR("kill");
+      return -1;
+    }
+
+    for(int i=0; i<15; i++) {
+      usleep(200000);
+      if(find_pid("ftpsrv.elf") != pid) {
+        break;
+      }
+    }
+
+    if(find_pid("ftpsrv.elf") == pid) {
+      if(kill(pid, SIGKILL) && errno != ESRCH) {
+        FTP_LOG_PERROR("kill");
+        return -1;
+      }
+      sleep(1);
+    }
+  }
+
+  return 0;
 }
 
 
@@ -106,15 +163,17 @@ main(int argc, char* argv[]) {
     }
   }
 
-  while((pid=find_pid("ftpsrv.elf")) > 0) {
-    if(kill(pid, SIGKILL)) {
-      FTP_LOG_PERROR("kill");
-      return EXIT_FAILURE;
-    }
-    sleep(1);
+  if(terminate_existing()) {
+    return EXIT_FAILURE;
   }
 
   signal(SIGPIPE, SIG_IGN);
+
+  main_thread = pthread_self();
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = on_sigterm;
+  sigaction(SIGTERM, &sa, NULL);
 
   // change authid so certain character devices can be read, e.g.,
   // /dev/sflash0
@@ -124,10 +183,12 @@ main(int argc, char* argv[]) {
     return EXIT_FAILURE;
   }
 
-  while(1) {
+  while(!stop_requested) {
     ftp_serve(port, notify_user);
     notify_user = 0;
-    sleep(3);
+    if(!stop_requested) {
+      sleep(3);
+    }
   }
 
   return EXIT_SUCCESS;
