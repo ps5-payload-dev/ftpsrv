@@ -15,7 +15,6 @@ along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
 #include <errno.h>
-#include <pthread.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,17 +29,10 @@ along with this program; see the file COPYING. If not, see
 #include "log.h"
 
 
-static volatile sig_atomic_t stop_requested = 0;
-static pthread_t main_thread;
-
-
 static void
 on_sigterm(int sig) {
   (void)sig;
-  stop_requested = 1;
-  if(!pthread_equal(pthread_self(), main_thread)) {
-    pthread_kill(main_thread, SIGTERM);
-  }
+  ftp_stop();
 }
 
 
@@ -169,7 +161,10 @@ main(int argc, char* argv[]) {
 
   signal(SIGPIPE, SIG_IGN);
 
-  main_thread = pthread_self();
+  if(ftp_stop_init()) {
+    FTP_LOG_PERROR("pipe");
+  }
+
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
   sa.sa_handler = on_sigterm;
@@ -183,10 +178,10 @@ main(int argc, char* argv[]) {
     return EXIT_FAILURE;
   }
 
-  while(!stop_requested) {
+  while(!ftp_stop_requested()) {
     ftp_serve(port, notify_user);
     notify_user = 0;
-    if(!stop_requested) {
+    if(!ftp_stop_requested()) {
       sleep(3);
     }
   }

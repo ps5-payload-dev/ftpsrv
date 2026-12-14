@@ -758,6 +758,9 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
   }
 
 #ifdef __PROSPERO__
+  if(io_bfs_sync_parent(env->rename_path)) {
+    return ftp_perror(env);
+  }
   if(io_bfs_sync_parent(pathbuf)) {
     return ftp_perror(env);
   }

@@ -67,34 +67,64 @@ struct io_bfs_upload {
 
 
 static int
+io_bfs_statfs_is_internal(const struct statfs *fs) {
+  struct statfs target;
+
+  // /data is a nullfs view of /user/data on the internal SSD.
+  if(!strcmp(fs->f_fstypename, "nullfs") && !strcmp(fs->f_mntonname, "/data") &&
+     !strcmp(fs->f_mntfromname, "/user/data")) {
+    if(statfs("/user/data", &target)) {
+      return -1;
+    }
+    fs = &target;
+  }
+
+  return !strcmp(fs->f_fstypename, "bfs") && !strcmp(fs->f_mntonname, "/user") &&
+    !strcmp(fs->f_mntfromname, "ssd0.user");
+}
+
+
+static int
 io_bfs_is_internal(int fd) {
   struct statfs fs;
 
   if(fstatfs(fd, &fs)) {
-    return 0;
+    return -1;
   }
 
-  // /data is a nullfs view of /user/data on the internal SSD.
-  if(!strcmp(fs.f_fstypename, "nullfs") && !strcmp(fs.f_mntonname, "/data") &&
-     !strcmp(fs.f_mntfromname, "/user/data")) {
-    if(statfs("/user/data", &fs)) {
-      return 0;
-    }
+  return io_bfs_statfs_is_internal(&fs);
+}
+
+
+static int
+io_bfs_path_is_internal(const char *path) {
+  struct statfs fs;
+
+  if(statfs(path, &fs)) {
+    return -1;
   }
 
-  return !strcmp(fs.f_fstypename, "bfs") && !strcmp(fs.f_mntonname, "/user") &&
-    !strcmp(fs.f_mntfromname, "ssd0.user");
+  return io_bfs_statfs_is_internal(&fs);
 }
 
 
 int
 io_bfs_prepare(int fd, bool from_start) {
   struct stat st;
+  int internal;
 
   pthread_once(&bfs_extend_once, io_bfs_resolve_extend);
 
-  if(fstat(fd, &st) || !S_ISREG(st.st_mode) || !io_bfs_is_internal(fd)) {
+  if(fstat(fd, &st)) {
+    return -1;
+  }
+  if(!S_ISREG(st.st_mode)) {
     return 0;
+  }
+
+  internal = io_bfs_is_internal(fd);
+  if(internal <= 0) {
+    return internal;
   }
 
   // Hold the lock until the upload descriptor is closed.
@@ -315,10 +345,12 @@ io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected) {
 
 int
 io_bfs_sync(int fd) {
+  int internal;
   int err;
 
-  if(!io_bfs_is_internal(fd)) {
-    return 0;
+  internal = io_bfs_is_internal(fd);
+  if(internal <= 0) {
+    return internal;
   }
 
   do {
@@ -333,6 +365,7 @@ int
 io_bfs_sync_parent(const char *path) {
   char dir[PATH_MAX];
   size_t len;
+  int internal;
   int dirfd;
   int err = 0;
 
@@ -359,24 +392,28 @@ io_bfs_sync_parent(const char *path) {
   } else {
     len--;
     if(len >= sizeof(dir)) {
-      return 0;
+      errno = ENAMETOOLONG;
+      return -1;
     }
     memcpy(dir, path, len);
     dir[len] = '\0';
   }
 
-  dirfd = open(dir, O_RDONLY | O_DIRECTORY);
-  if(dirfd < 0) {
-    return 0;
+  internal = io_bfs_path_is_internal(dir);
+  if(internal <= 0) {
+    return internal;
   }
 
-  if(io_bfs_is_internal(dirfd)) {
-    do {
-      err = fsync(dirfd);
-    } while(err && errno == EINTR);
-    if(err && (errno == EINVAL || errno == EOPNOTSUPP || errno == ENOSYS)) {
-      err = 0;
-    }
+  dirfd = open(dir, O_RDONLY | O_DIRECTORY);
+  if(dirfd < 0) {
+    return -1;
+  }
+
+  do {
+    err = fsync(dirfd);
+  } while(err && errno == EINTR);
+  if(err && (errno == EINVAL || errno == EOPNOTSUPP || errno == ENOSYS)) {
+    err = 0;
   }
 
   int saved = errno;
