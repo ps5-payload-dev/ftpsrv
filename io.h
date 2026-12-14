@@ -90,4 +90,25 @@ int io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t
  * Drain accepted data, verify its length and release the writer.
  **/
 int io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected);
+
+/**
+ * Flush file data and metadata when the descriptor points to the internal SSD.
+ **/
+int io_bfs_sync(int fd);
+
+/**
+ * Open a file for STOR/APPE while retaining its resolved parent directory fd.
+ **/
+int io_bfs_open_store(const char *path, int flags, mode_t mode, int *dirfd);
+
+/**
+ * Flush a directory descriptor if it resides on the internal SSD.
+ **/
+int io_bfs_sync_dirfd(int dirfd);
+
+/**
+ * Rename using retained parent directory descriptors and flush both on internal SSD.
+ * Sets *sync_failed to 1 if renameat() succeeded but the durability sync failed.
+ **/
+int io_bfs_rename(const char *oldpath, const char *newpath, int *sync_failed);
 #endif

@@ -20,18 +20,71 @@ along with this program; see the file COPYING. If not, see
 
 #include <arpa/inet.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <ifaddrs.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include "cmd.h"
 #include "io.h"
 #include "log.h"
 #include "notify.h"
+#include "srv.h"
+
+
+static int stop_pipe[2] = {-1, -1};
+static volatile sig_atomic_t stop_flag = 0;
+
+
+int
+ftp_stop_init(void) {
+  if(stop_pipe[0] >= 0) {
+    return 0;
+  }
+
+  if(pipe(stop_pipe) != 0) {
+    stop_pipe[0] = -1;
+    stop_pipe[1] = -1;
+    return -1;
+  }
+
+  for(int i=0; i<2; i++) {
+    int flags = fcntl(stop_pipe[i], F_GETFL, 0);
+    if(flags >= 0) {
+      fcntl(stop_pipe[i], F_SETFL, flags | O_NONBLOCK);
+    }
+  }
+
+  return 0;
+}
+
+
+void
+ftp_stop(void) {
+  int saved = errno;
+  stop_flag = 1;
+
+  if(stop_pipe[1] >= 0) {
+    char b = 1;
+    ssize_t r = write(stop_pipe[1], &b, 1);
+    (void)r;
+  }
+
+  errno = saved;
+}
+
+
+int
+ftp_stop_requested(void) {
+  return stop_flag != 0;
+}
 
 
 /**
@@ -288,6 +341,10 @@ ftp_serve(uint16_t port, int notify_user) {
   int connfd;
   int srvfd;
 
+  if(stop_flag) {
+    return 0;
+  }
+
   puts(".-------------------------------------------------------------.");
   puts("|  __   _                                             _    __ |");
   puts("| / _| | |_   _ __    ___   _ __  __   __       ___  | |  / _||");
@@ -369,12 +426,60 @@ ftp_serve(uint16_t port, int notify_user) {
     return -1;
   }
 
-  addr_len = sizeof(client_addr);
+  int srv_flags = fcntl(srvfd, F_GETFL, 0);
+  if(srv_flags < 0 || fcntl(srvfd, F_SETFL, srv_flags | O_NONBLOCK) < 0) {
+    FTP_LOG_PERROR("fcntl");
+    close(srvfd);
+    return -1;
+  }
 
-  while(1) {
+  while(!stop_flag) {
+    struct pollfd pfds[2];
+    nfds_t nfds = 1;
+
+    pfds[0].fd = srvfd;
+    pfds[0].events = POLLIN;
+    pfds[0].revents = 0;
+
+    if(stop_pipe[0] >= 0) {
+      pfds[1].fd = stop_pipe[0];
+      pfds[1].events = POLLIN;
+      pfds[1].revents = 0;
+      nfds = 2;
+    }
+
+    int rc = poll(pfds, nfds, -1);
+    if(rc < 0) {
+      if(errno == EINTR) {
+        continue;
+      }
+      FTP_LOG_PERROR("poll");
+      break;
+    }
+
+    if(nfds == 2 && (pfds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
+      break;
+    }
+
+    if(!(pfds[0].revents & POLLIN)) {
+      continue;
+    }
+
+    addr_len = sizeof(client_addr);
     if((connfd=accept(srvfd, (struct sockaddr*)&client_addr, &addr_len)) < 0) {
+      if(errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED) {
+        continue;
+      }
       FTP_LOG_PERROR("accept");
       break;
+    }
+
+    int conn_flags = fcntl(connfd, F_GETFL, 0);
+    if(conn_flags < 0 ||
+       ((conn_flags & O_NONBLOCK) && fcntl(connfd, F_SETFL, conn_flags & ~O_NONBLOCK) < 0)) {
+      FTP_LOG_PERROR("fcntl");
+      close(connfd);
+      continue;
     }
 
     if(!pthread_create(&trd, NULL, ftp_thread, (void*)(long)connfd)) {

@@ -19,3 +19,6 @@ along with this program; see the file COPYING. If not, see
 #pragma once
 
 int ftp_serve(uint16_t port, int notify_user);
+int ftp_stop_init(void);
+void ftp_stop(void);
+int ftp_stop_requested(void);
