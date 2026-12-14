@@ -449,6 +449,10 @@ io_bfs_open_store(const char *path, int flags, mode_t mode, int *dirfd) {
     errno = ENAMETOOLONG;
     return -1;
   }
+  if(path[0] && path[strlen(path) - 1] == '/') {
+    errno = EISDIR;
+    return -1;
+  }
   strcpy(cur, path);
 
   for(int depth = 0; depth < 16; depth++) {
@@ -525,6 +529,21 @@ io_bfs_rename(const char *oldpath, const char *newpath, int *sync_failed) {
   int saved;
 
   *sync_failed = 0;
+
+  if(oldpath && oldpath[0] && newpath && newpath[0]) {
+    size_t newlen = strlen(newpath);
+    if(newlen > 1 && newpath[newlen - 1] == '/') {
+      struct stat st;
+
+      if(stat(oldpath, &st)) {
+        return -1;
+      }
+      if(!S_ISDIR(st.st_mode)) {
+        errno = ENOTDIR;
+        return -1;
+      }
+    }
+  }
 
   if(io_bfs_split_parent(oldpath, src_dir, sizeof(src_dir), src_base, sizeof(src_base)) ||
      io_bfs_split_parent(newpath, dst_dir, sizeof(dst_dir), dst_base, sizeof(dst_base))) {
