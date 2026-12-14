@@ -426,6 +426,13 @@ ftp_serve(uint16_t port, int notify_user) {
     return -1;
   }
 
+  int srv_flags = fcntl(srvfd, F_GETFL, 0);
+  if(srv_flags < 0 || fcntl(srvfd, F_SETFL, srv_flags | O_NONBLOCK) < 0) {
+    FTP_LOG_PERROR("fcntl");
+    close(srvfd);
+    return -1;
+  }
+
   while(!stop_flag) {
     struct pollfd pfds[2];
     nfds_t nfds = 1;
@@ -460,11 +467,19 @@ ftp_serve(uint16_t port, int notify_user) {
 
     addr_len = sizeof(client_addr);
     if((connfd=accept(srvfd, (struct sockaddr*)&client_addr, &addr_len)) < 0) {
-      if(errno == EINTR) {
+      if(errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK || errno == ECONNABORTED) {
         continue;
       }
       FTP_LOG_PERROR("accept");
       break;
+    }
+
+    int conn_flags = fcntl(connfd, F_GETFL, 0);
+    if(conn_flags < 0 ||
+       ((conn_flags & O_NONBLOCK) && fcntl(connfd, F_SETFL, conn_flags & ~O_NONBLOCK) < 0)) {
+      FTP_LOG_PERROR("fcntl");
+      close(connfd);
+      continue;
     }
 
     if(!pthread_create(&trd, NULL, ftp_thread, (void*)(long)connfd)) {

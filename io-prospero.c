@@ -362,13 +362,13 @@ io_bfs_sync(int fd) {
 
 
 int
-io_bfs_sync_parent(const char *path) {
+io_bfs_open_parent(const char *path, int *dirfd) {
   char dir[PATH_MAX];
   size_t len;
   int internal;
-  int dirfd;
-  int err = 0;
+  int fd;
 
+  *dirfd = -1;
   if(!path || !path[0]) {
     return 0;
   }
@@ -404,9 +404,22 @@ io_bfs_sync_parent(const char *path) {
     return internal;
   }
 
-  dirfd = open(dir, O_RDONLY | O_DIRECTORY);
-  if(dirfd < 0) {
+  fd = open(dir, O_RDONLY | O_DIRECTORY);
+  if(fd < 0) {
     return -1;
+  }
+
+  *dirfd = fd;
+  return 0;
+}
+
+
+int
+io_bfs_sync_dirfd(int dirfd) {
+  int err;
+
+  if(dirfd < 0) {
+    return 0;
   }
 
   do {
@@ -416,8 +429,24 @@ io_bfs_sync_parent(const char *path) {
     err = 0;
   }
 
+  return err;
+}
+
+
+int
+io_bfs_sync_parent(const char *path) {
+  int dirfd = -1;
+  int err;
+
+  if(io_bfs_open_parent(path, &dirfd)) {
+    return -1;
+  }
+
+  err = io_bfs_sync_dirfd(dirfd);
   int saved = errno;
-  close(dirfd);
+  if(dirfd >= 0) {
+    close(dirfd);
+  }
   errno = saved;
   return err;
 }

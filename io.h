@@ -97,6 +97,17 @@ int io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected);
 int io_bfs_sync(int fd);
 
 /**
+ * Open the parent directory when it resides on the internal SSD.
+ * Sets *dirfd to -1 for external filesystems and returns -1 on error.
+ **/
+int io_bfs_open_parent(const char *path, int *dirfd);
+
+/**
+ * Flush a directory descriptor previously opened by io_bfs_open_parent().
+ **/
+int io_bfs_sync_dirfd(int dirfd);
+
+/**
  * Flush the destination parent directory when it resides on the internal SSD.
  **/
 int io_bfs_sync_parent(const char *path);

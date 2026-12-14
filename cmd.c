@@ -753,15 +753,52 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
   }
 
   ftp_abspath(env, pathbuf, arg);
+#ifdef __PROSPERO__
+  int src_dirfd = -1;
+  int dst_dirfd = -1;
+  if(io_bfs_open_parent(env->rename_path, &src_dirfd) ||
+     io_bfs_open_parent(pathbuf, &dst_dirfd)) {
+    int saved = errno;
+    if(src_dirfd >= 0) {
+      close(src_dirfd);
+    }
+    if(dst_dirfd >= 0) {
+      close(dst_dirfd);
+    }
+    errno = saved;
+    return ftp_perror(env);
+  }
+#endif
+
   if(rename(env->rename_path, pathbuf)) {
+    int saved = errno;
+#ifdef __PROSPERO__
+    if(src_dirfd >= 0) {
+      close(src_dirfd);
+    }
+    if(dst_dirfd >= 0) {
+      close(dst_dirfd);
+    }
+#endif
+    errno = saved;
     return ftp_perror(env);
   }
 
 #ifdef __PROSPERO__
-  if(io_bfs_sync_parent(env->rename_path)) {
-    return ftp_perror(env);
+  int sync_err = io_bfs_sync_dirfd(src_dirfd);
+  int sync_errno = errno;
+  if(!sync_err) {
+    sync_err = io_bfs_sync_dirfd(dst_dirfd);
+    sync_errno = errno;
   }
-  if(io_bfs_sync_parent(pathbuf)) {
+  if(src_dirfd >= 0) {
+    close(src_dirfd);
+  }
+  if(dst_dirfd >= 0) {
+    close(dst_dirfd);
+  }
+  if(sync_err) {
+    errno = sync_errno;
     return ftp_perror(env);
   }
 #endif
@@ -898,7 +935,8 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
     goto transfer_error;
   }
 #ifdef __PROSPERO__
-  if(io_bfs_sync_parent(pathbuf)) {
+  char target[PATH_MAX];
+  if(!realpath(pathbuf, target) || io_bfs_sync_parent(target)) {
     goto transfer_error;
   }
 #endif

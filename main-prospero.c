@@ -163,6 +163,7 @@ main(int argc, char* argv[]) {
 
   if(ftp_stop_init()) {
     FTP_LOG_PERROR("pipe");
+    return EXIT_FAILURE;
   }
 
   struct sigaction sa;
