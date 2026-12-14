@@ -532,19 +532,15 @@ io_bfs_rename(const char *oldpath, const char *newpath, int *sync_failed) {
 
   *sync_failed = 0;
 
-  if(oldpath && oldpath[0] && newpath && newpath[0]) {
-    size_t newlen = strlen(newpath);
-    if(newlen > 1 && newpath[newlen - 1] == '/') {
-      struct stat st;
-
-      if(lstat(oldpath, &st)) {
-        return -1;
-      }
-      if(!S_ISDIR(st.st_mode)) {
-        errno = ENOTDIR;
-        return -1;
-      }
-    }
+  bool src_dir_suffix = false;
+  bool dst_dir_suffix = false;
+  if(oldpath && oldpath[0]) {
+    size_t len = strlen(oldpath);
+    src_dir_suffix = len > 1 && oldpath[len - 1] == '/';
+  }
+  if(newpath && newpath[0]) {
+    size_t len = strlen(newpath);
+    dst_dir_suffix = len > 1 && newpath[len - 1] == '/';
   }
 
   if(io_bfs_split_parent(oldpath, src_dir, sizeof(src_dir), src_base, sizeof(src_base)) ||
@@ -555,6 +551,22 @@ io_bfs_rename(const char *oldpath, const char *newpath, int *sync_failed) {
   src_dirfd = open(src_dir, O_RDONLY | O_DIRECTORY);
   if(src_dirfd < 0) {
     return -1;
+  }
+
+  if(src_dir_suffix || dst_dir_suffix) {
+    struct stat st;
+
+    if(fstatat(src_dirfd, src_base, &st, AT_SYMLINK_NOFOLLOW)) {
+      saved = errno;
+      close(src_dirfd);
+      errno = saved;
+      return -1;
+    }
+    if(!S_ISDIR(st.st_mode)) {
+      errno = ENOTDIR;
+      close(src_dirfd);
+      return -1;
+    }
   }
 
   dst_dirfd = open(dst_dir, O_RDONLY | O_DIRECTORY);
