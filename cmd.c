@@ -856,6 +856,7 @@ ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
     if(io_nwrite(fd, env->readbuf, len)) {
       err = ftp_perror(env);
       ftp_data_close(env);
+      ftruncate(fd, off);
       close(fd);
       return err;
     }
@@ -865,6 +866,7 @@ ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
   if(len < 0) {
     err = ftp_perror(env);
     ftp_data_close(env);
+    ftruncate(fd, off);
     close(fd);
     return err;
   }
