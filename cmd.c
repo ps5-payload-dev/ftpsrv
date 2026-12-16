@@ -216,6 +216,8 @@ ftp_cmd_PASV(ftp_env_t *env, const char* arg) {
   uint16_t port = 0;
   int ret = 0;
 
+  memset(&env->data_addr, 0, sizeof(env->data_addr));
+
   if(getsockname(env->active_fd, (struct sockaddr*)&sockaddr, &sockaddr_len)) {
     return ftp_perror(env);
   }
@@ -237,18 +239,21 @@ ftp_cmd_PASV(ftp_env_t *env, const char* arg) {
   if(bind(env->passive_fd, (struct sockaddr*)&sockaddr, sockaddr_len) != 0) {
     ret = ftp_perror(env);
     close(env->passive_fd);
+    env->passive_fd = -1;
     return ret;
   }
 
   if(listen(env->passive_fd, 1) != 0) {
     ret = ftp_perror(env);
     close(env->passive_fd);
+    env->passive_fd = -1;
     return ret;
   }
 
   if(getsockname(env->passive_fd, (struct sockaddr*)&sockaddr, &sockaddr_len)) {
     ret = ftp_perror(env);
     close(env->passive_fd);
+    env->passive_fd = -1;
     return ret;
   }
   port = sockaddr.sin_port;
@@ -545,6 +550,11 @@ ftp_cmd_PORT(ftp_env_t *env, const char* arg) {
 
   if(env->data_fd != -1) {
     ftp_data_close(env);
+  }
+
+  if(env->passive_fd > 0) {
+    close(env->passive_fd);
+    env->passive_fd = -1;
   }
 
   s_addr = (addr[3] << 24) | (addr[2] << 16) | (addr[1] << 8) | addr[0];
