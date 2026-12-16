@@ -539,13 +539,23 @@ ftp_cmd_NOOP(ftp_env_t *env, const char* arg) {
  **/
 int
 ftp_cmd_PORT(ftp_env_t *env, const char* arg) {
+  struct sockaddr_in ctrl_addr;
+  socklen_t ctrl_len = sizeof(ctrl_addr);
   uint8_t addr[6];
-  uint64_t s_addr;
+  uint32_t s_addr;
   uint16_t port;
 
   if(sscanf(arg, "%hhu,%hhu,%hhu,%hhu,%hhu,%hhu",
 	    addr, addr+1, addr+2, addr+3, addr+4, addr+5) != 6) {
     return ftp_active_printf(env, "501 Usage: PORT <addr>\r\n");
+  }
+
+  memcpy(&s_addr, addr, sizeof(s_addr));
+  if(getpeername(env->active_fd, (struct sockaddr*)&ctrl_addr, &ctrl_len)) {
+    return ftp_perror(env);
+  }
+  if(ctrl_addr.sin_family != AF_INET || ctrl_addr.sin_addr.s_addr != s_addr) {
+    return ftp_active_printf(env, "500 Illegal PORT command\r\n");
   }
 
   if(env->data_fd != -1) {
@@ -557,7 +567,6 @@ ftp_cmd_PORT(ftp_env_t *env, const char* arg) {
     env->passive_fd = -1;
   }
 
-  s_addr = (addr[3] << 24) | (addr[2] << 16) | (addr[1] << 8) | addr[0];
   port = (addr[5] << 8) | addr[4];
 
   env->data_addr.sin_family = AF_INET;
