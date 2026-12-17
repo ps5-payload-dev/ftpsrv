@@ -1,74 +1,80 @@
 # ftpsrv
-This is a simple FTP server that can be executed on a Playstation 4 or
-Playstation 5 that has been jailbroken and is running an ELF loader.
-The FTP server accepts connection on port 2121.
 
-## Features
-Client software that has been tested include gFTP, Filezilla, curl, and Thunar.
-The payload supports a couple of custom SITE commands specifically for the
-PS4 and PS5 (executed without prepending SITE). In particular:
- - KILL - kill the FTP server.
- - MTRW - remount /system and /system_ex with write permissions.
- - SELF - toggle on-the-fly SELF to ELF decryption (enabled by default).
+[![Build](https://github.com/nefarius/ftpsrv/actions/workflows/build-release.yml/badge.svg)](https://github.com/nefarius/ftpsrv/actions/workflows/build-release.yml)
+[![Release](https://img.shields.io/github/v/release/nefarius/ftpsrv?include_prereleases)](https://github.com/nefarius/ftpsrv/releases)
+[![License: GPL-3.0-or-later](https://img.shields.io/github/license/nefarius/ftpsrv)](LICENSE)
 
-Note: the SELF command operates on induvidual connections so use e.g.,
-```console
-john@localhost:ftpsrv$ curl -o libkernel.sprx -Q SELF ftp://ps5:2121/system/common/lib/libkernel.sprx
+FTP server for a jailbroken PlayStation 5. It listens on port 2121.
+
+> **This is a fork.** [nefarius/ftpsrv](https://github.com/nefarius/ftpsrv) is a modified edition of [ps5-payload-dev/ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) by John Törnblom and the [ps5-payload-dev](https://github.com/ps5-payload-dev) contributors. Modified 2026.
+>
+> The fork exists to ship bleeding-edge behaviour the maintainer needs on his own machines, in particular a fleet of PS5LM consoles driven by [PS5LM.Companion](https://github.com/nefarius/PS5LM.Companion), without waiting on upstream's merge and release cycle. Testing and the PS5 release payloads are the scope of this tree. There is no PS4 test hardware here; PS4 users should stay on upstream.
+>
+> Problems with this edition belong in [this repository's issues](https://github.com/nefarius/ftpsrv/issues). Do not ask the upstream project or its maintainers for support.
+
+## What this edition adds
+
+On top of upstream [v0.23](https://github.com/ps5-payload-dev/ftpsrv/releases/tag/v0.23):
+
+- Faster uploads of an empty file onto the internal SSD, using BFS preallocation (upstream pull request [#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34) by [owendswang](https://github.com/owendswang)), resolved at runtime so a missing export does not stop the server from starting.
+- Durable internal-SSD writes: `STOR` and `APPE` flush the file and its parent directory, and `RNTO` flushes the directories it changes.
+- A running `ftpsrv.elf` exits on `SIGTERM` when a replacement copy starts, so an update can take over without a reboot.
+- Reproducible PS5 builds from the [`Dockerfile`](Dockerfile), published as `v<upstream>-nefarius.N`.
+
+Details are in [docs/fork-changes.md](docs/fork-changes.md).
+
+## Install
+
+Download `ftpsrv-ps5.elf` from [Releases](https://github.com/nefarius/ftpsrv/releases) and check it against `SHA256SUMS` in the same release. GitHub's "Latest" badge follows the newest stable tag and can lag a prerelease.
+
+With an ELF loader listening on port 9021:
+
+```sh
+nc -q0 192.0.2.10 9021 < ftpsrv-ps5.elf
 ```
 
-## Building for the PS4
-Assuming you have the [ps4-payload-sdk][sdk-ps4] installed on a POSIX machine,
-the FTP server can be compiled using the following two commands:
-```console
-john@localhost:ftpsrv$ export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk
-john@localhost:ftpsrv$ make -f Makefile.ps4
+`-p PORT` changes the FTP port (default 2121). `-q` skips the on-screen notification.
+
+`ftpsrv-ps5-install.elf` installs a home-screen item that launches the server while [websrv](https://github.com/ps5-payload-dev/websrv) is running. Send that ELF to the loader the same way. [PS5LM.Companion](https://github.com/nefarius/PS5LM.Companion) can install and replace this build through its `update` command; see its [ftpsrv fork build](https://github.com/nefarius/PS5LM.Companion/blob/master/docs/setup.md#ftpsrv-fork-build) notes.
+
+## Build
+
+The supported build is the container. It needs Docker with BuildKit and does not need a local copy of the payload SDK.
+
+```sh
+docker buildx build \
+  --build-arg VERSION_TAG="$(git describe --abbrev=6 --always --tags)" \
+  --output type=local,dest=dist .
 ```
 
-## Building for the PS5
-Assuming you have the [ps5-payload-sdk][sdk-ps5] installed on a POSIX machine,
-the FTP server can be compiled using the following two commands:
-```console
-john@localhost:ftpsrv$ export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
-john@localhost:ftpsrv$ make -f Makefile.ps5
-```
+`dist/` then contains `ftpsrv-ps5.elf`, `ftpsrv-ps5-install.elf`, and `SHA256SUMS`. The image pins [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) `v0.45` and checks its archive hash. Host SDK and Linux builds, and the untested PS4 makefile, are described in [docs/building.md](docs/building.md).
 
-## Building for GNU/Linux systems
-Assuming you have a compiler toolchain installed on your GNU/Linux system,
-the FTP server can be compiled using the following command:
-```console
-john@localhost:ftpsrv$ make -f Makefile.posix
-```
+## Clients and custom commands
 
-## Installing on the PS5
-On the PS5, ftpsrv can be installed to disk and then launched from the standard
-Sony shell UI assuming [websrv][websrv] is running. To perform the install,
-deploy the install payload to an ELF loader, e.g.,
-```console
-john@localhost:~$ export PS5_HOST=ps5
-john@localhost:~$ export PS5_PORT=9021
-john@localhost:~$ export PS5_PAYLOAD=https://github.com/ps5-payload-dev/ftpsrv/releases/latest/download/ftpsrv-ps5-install.elf
-john@localhost:~$ echo "$PS5_PAYLOAD" | nc -q0 $PS5_HOST $PS5_PORT
+Tested clients include gFTP, FileZilla, curl, and Thunar. These commands are specific to the console. A leading `SITE` is optional:
+
+- `KILL` stops the server.
+- `MTRW` remounts `/preinst`, `/system`, and `/system_ex` writable.
+- `SELF` toggles on-the-fly SELF-to-ELF decryption for that connection. It is on by default.
+- `CHMOD <MODE> <PATH>` sets permission bits. `MODE` is octal.
+
+```sh
+curl -o libkernel.sprx -Q SELF ftp://192.0.2.10:2121/system/common/lib/libkernel.sprx
 ```
-If the install is successful, a new item appears in the Sony shell UI that can
-be used launch ftpsrv when [websrv][websrv] is running.
 
 ## Known issues
-- Some PS5 firmwares below vesion 4 contains a kernel bug where reading from some SELF
-  files causes the read syscall to stall.
-- PS5 SELF files on the root (e.g., /SceSysAvControl.elf) cannot be decrypted.
-  To work arround this, copy the encrypted file to /data/ first and download it
-  from there instead and it should be decrypted.
 
-## Reporting Bugs
-If you encounter problems with ftpsrv, please [file a github issue][issues].
-If you plan on sending pull requests which affect more than a few lines of code,
-please file an issue before you start to work on you changes. This will allow us
-to discuss the solution properly before you commit time and effort.
+- On some PS5 firmware versions below 4, reading certain SELF files makes the read syscall stall. That is a kernel bug.
+- PS5 SELF files in the root (for example `/SceSysAvControl.elf`) cannot be decrypted in place. Copy the encrypted file to `/data/` and download it from there.
 
-## License
-ftpsrv is licensed under the GPLv3+.
+## Reporting problems
 
-[sdk-ps4]: https://github.com/ps4-payload-dev/sdk
-[sdk-ps5]: https://github.com/ps5-payload-dev/sdk
-[websrv]: https://github.com/ps5-payload-dev/websrv
-[issues]: https://github.com/ps5-payload-dev/ftpsrv/issues/new
+File issues with this edition at [nefarius/ftpsrv](https://github.com/nefarius/ftpsrv/issues). Maintenance follows the maintainer's own use, including the PS5LM fleet. The tracker is the place for defects in this tree. It is not a general help desk, and there is no support commitment.
+
+Leave [ps5-payload-dev/ftpsrv](https://github.com/ps5-payload-dev/ftpsrv/issues) alone unless you reproduced the problem on an unmodified upstream build. Pull requests that change more than a few lines should start as an issue here so the approach can be agreed first.
+
+## Credits and licence
+
+ftpsrv was written by John Törnblom, with contributions from the [ps5-payload-dev](https://github.com/ps5-payload-dev) project. The console builds use the [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk). BFS upload acceleration comes from [owendswang](https://github.com/owendswang) in [ps5-payload-dev/ftpsrv#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34). This fork is maintained by [Benjamin Höglinger-Stelzer](https://github.com/nefarius).
+
+Licensed under the [GNU GPL version 3 or later](LICENSE).
