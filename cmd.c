@@ -77,10 +77,13 @@ ftp_data_open(ftp_env_t *env) {
   int opt;
 
   if(env->data_fd != -1) {
-    close(env->data_fd);
+    ftp_data_close(env);
   }
 
   if(env->data_addr.sin_port) {
+    if((env->data_fd=socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+      return -1;
+    }
     if(connect(env->data_fd, (struct sockaddr*)&env->data_addr,
 	       sizeof(env->data_addr))) {
       return -1;
@@ -128,7 +131,7 @@ ftp_data_printf(ftp_env_t *env, const char *fmt, ...) {
 /**
  * Read data from an existing data connection.
  **/
-static int
+static ssize_t
 ftp_data_read(ftp_env_t *env, void *buf, size_t count) {
   return recv(env->data_fd, buf, count, 0);
 }
@@ -139,11 +142,12 @@ ftp_data_read(ftp_env_t *env, void *buf, size_t count) {
  **/
 int
 ftp_data_close(ftp_env_t *env) {
-  if(close(env->data_fd)) {
-    return -1;
-  }
+  int fd = env->data_fd;
 
   env->data_fd = -1;
+  if(close(fd)) {
+    return -1;
+  }
 
   return 0;
 }
@@ -226,6 +230,8 @@ ftp_cmd_PASV(ftp_env_t *env, const char* arg) {
   uint16_t port = 0;
   int ret = 0;
 
+  memset(&env->data_addr, 0, sizeof(env->data_addr));
+
   if(getsockname(env->active_fd, (struct sockaddr*)&sockaddr, &sockaddr_len)) {
     return ftp_perror(env);
   }
@@ -247,18 +253,21 @@ ftp_cmd_PASV(ftp_env_t *env, const char* arg) {
   if(bind(env->passive_fd, (struct sockaddr*)&sockaddr, sockaddr_len) != 0) {
     ret = ftp_perror(env);
     close(env->passive_fd);
+    env->passive_fd = -1;
     return ret;
   }
 
   if(listen(env->passive_fd, 1) != 0) {
     ret = ftp_perror(env);
     close(env->passive_fd);
+    env->passive_fd = -1;
     return ret;
   }
 
   if(getsockname(env->passive_fd, (struct sockaddr*)&sockaddr, &sockaddr_len)) {
     ret = ftp_perror(env);
     close(env->passive_fd);
+    env->passive_fd = -1;
     return ret;
   }
   port = sockaddr.sin_port;
@@ -544,8 +553,10 @@ ftp_cmd_NOOP(ftp_env_t *env, const char* arg) {
  **/
 int
 ftp_cmd_PORT(ftp_env_t *env, const char* arg) {
+  struct sockaddr_in ctrl_addr;
+  socklen_t ctrl_len = sizeof(ctrl_addr);
   uint8_t addr[6];
-  uint64_t s_addr;
+  uint32_t s_addr;
   uint16_t port;
 
   if(sscanf(arg, "%hhu,%hhu,%hhu,%hhu,%hhu,%hhu",
@@ -553,14 +564,23 @@ ftp_cmd_PORT(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: PORT <addr>\r\n");
   }
 
-  if(env->data_fd != -1) {
-    close(env->data_fd);
-  }
-  if((env->data_fd=socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+  memcpy(&s_addr, addr, sizeof(s_addr));
+  if(getpeername(env->active_fd, (struct sockaddr*)&ctrl_addr, &ctrl_len)) {
     return ftp_perror(env);
   }
+  if(ctrl_addr.sin_family != AF_INET || ctrl_addr.sin_addr.s_addr != s_addr) {
+    return ftp_active_printf(env, "500 Illegal PORT command\r\n");
+  }
 
-  s_addr = (addr[3] << 24) | (addr[2] << 16) | (addr[1] << 8) | addr[0];
+  if(env->data_fd != -1) {
+    ftp_data_close(env);
+  }
+
+  if(env->passive_fd > 0) {
+    close(env->passive_fd);
+    env->passive_fd = -1;
+  }
+
   port = (addr[5] << 8) | addr[4];
 
   env->data_addr.sin_family = AF_INET;
@@ -609,8 +629,7 @@ ftp_cmd_REST(ftp_env_t *env, const char* arg) {
  * Retreive data from a given file.
  **/
 static int
-ftp_cmd_RETR_fd(ftp_env_t *env, int fd) {
-  off_t off = env->data_offset;
+ftp_cmd_RETR_fd(ftp_env_t *env, int fd, off_t off) {
   struct stat st;
   int err = 0;
 
@@ -639,8 +658,6 @@ ftp_cmd_RETR_fd(ftp_env_t *env, int fd) {
     return ftp_perror(env);
   }
 
-  env->data_offset = 0;
-
   return ftp_active_printf(env, "226 Transfer completed\r\n");
 }
 
@@ -649,7 +666,7 @@ ftp_cmd_RETR_fd(ftp_env_t *env, int fd) {
  * Retreive an ELF file embedded within a SELF file.
  **/
 static int
-ftp_cmd_RETR_self2elf(ftp_env_t *env, int fd) {
+ftp_cmd_RETR_self2elf(ftp_env_t *env, int fd, off_t off) {
   FILE* tmpf;
   int err;
 
@@ -674,7 +691,7 @@ ftp_cmd_RETR_self2elf(ftp_env_t *env, int fd) {
   }
 
   rewind(tmpf);
-  err = ftp_cmd_RETR_fd(env, fileno(tmpf));
+  err = ftp_cmd_RETR_fd(env, fileno(tmpf), off);
   fclose(tmpf);
 
   return err;
@@ -686,9 +703,12 @@ ftp_cmd_RETR_self2elf(ftp_env_t *env, int fd) {
  **/
 int
 ftp_cmd_RETR(ftp_env_t *env, const char* arg) {
+  off_t off = env->data_offset;
   char path[PATH_MAX];
   int err;
   int fd;
+
+  env->data_offset = 0;
 
   if(!arg[0]) {
     return ftp_active_printf(env, "501 Usage: RETR <PATH>\r\n");
@@ -700,9 +720,9 @@ ftp_cmd_RETR(ftp_env_t *env, const char* arg) {
   }
 
   if(env->self2elf && self_is_valid(path) == 1) {
-    err = ftp_cmd_RETR_self2elf(env, fd);
+    err = ftp_cmd_RETR_self2elf(env, fd, off);
   } else {
-    err = ftp_cmd_RETR_fd(env, fd);
+    err = ftp_cmd_RETR_fd(env, fd, off);
   }
 
   close(fd);
@@ -816,9 +836,11 @@ ftp_cmd_SIZE(ftp_env_t *env, const char* arg) {
 static int
 ftp_store(ftp_env_t *env, const char* arg, bool append) {
   off_t off = env->data_offset;
+  off_t truncate_off = off;
   char pathbuf[PATH_MAX];
   int err = 0;
-  int len;
+  ssize_t len;
+  int read_error = 0;
   int fd;
 #ifdef __PROSPERO__
   int dirfd = -1;
@@ -898,21 +920,34 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
 
   while((len=ftp_data_read(env, env->readbuf, env->readbuf_size)) > 0) {
 #ifdef __PROSPERO__
-    if(io_bfs_upload_write(upload, fd, env->readbuf, len)) {
+    if(io_bfs_upload_write(upload, fd, env->readbuf, (size_t)len)) {
 #else
-    if(io_nwrite(fd, env->readbuf, len)) {
+    if(io_nwrite(fd, env->readbuf, (size_t)len)) {
 #endif
       goto transfer_error;
     }
     off += len;
+#ifdef __PROSPERO__
+    // The async writer can lag the socket. Only a joined writer knows how
+    // much of a BFS upload reached disk.
+    if(!upload) {
+      truncate_off = off;
+    }
+#else
+    truncate_off = off;
+#endif
   }
 
-  int read_error = len < 0 ? errno : 0;
+  read_error = len < 0 ? errno : 0;
 #ifdef __PROSPERO__
-  int write_status = io_bfs_upload_finish(upload, off);
-  upload = NULL;
-  if(write_status) {
-    goto transfer_error;
+  if(upload) {
+    off_t written = truncate_off;
+    int write_status = io_bfs_upload_finish(upload, off, &written);
+    upload = NULL;
+    truncate_off = written;
+    if(write_status) {
+      goto transfer_error;
+    }
   }
 #endif
   if(read_error) {
@@ -965,10 +1000,17 @@ sync_error:
 transfer_error:
   err = ftp_perror(env);
 #ifdef __PROSPERO__
-  io_bfs_upload_finish(upload, off);
+  if(upload) {
+    off_t written = truncate_off;
+    io_bfs_upload_finish(upload, off, &written);
+    upload = NULL;
+    truncate_off = written;
+  }
 #endif
   ftp_data_close(env);
   if(fd >= 0) {
+    // Drop any tail past the bytes known to be on disk so REST can resume.
+    ftruncate(fd, truncate_off);
     close(fd);
   }
 #ifdef __PROSPERO__
@@ -1001,7 +1043,10 @@ ftp_cmd_APPE(ftp_env_t *env, const char* arg) {
   if(!env->data_offset) {
     ftp_abspath(env, pathbuf, arg);
     if(stat(pathbuf, &statbuf)) {
-      return ftp_perror(env);
+      if(errno != ENOENT) {
+	return ftp_perror(env);
+      }
+      statbuf.st_size = 0;
     }
     env->data_offset = statbuf.st_size;
   }
