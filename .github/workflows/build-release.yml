@@ -63,17 +63,17 @@ jobs:
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-rc.') }}
           body: |
-            Fork build of [ps5-payload-dev/ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) master (v0.22 plus the
-            kernel offsets for 14.00 to 14.23).
+            Fork build of [ps5-payload-dev/ftpsrv](https://github.com/ps5-payload-dev/ftpsrv) v0.23, including the
+            kernel offsets for firmware 14.00 to 14.23.
 
-            Changes:
+            Changes on top of upstream:
             - Internal SSD FTP uploads call `sceFsBfsExtendFile` and overlap reception with disk writes
               (upstream PR [#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34)). `sceFsBfsExtendFile` is resolved
               with `dlopen`/`dlsym` so a missing `libSceFsInternalForVsh` export does not prevent `ftpsrv` from starting.
-            - Upstream v0.22 already includes the `addr_len` `accept()` fix from
-              [#31](https://github.com/ps5-payload-dev/ftpsrv/pull/31).
+              BFS preallocation stays enabled by default for a new empty file on the internal SSD.
+            - Internal SSD `STOR`, `APPE`, and `RNTO` flush the file and its parent directory, and a `SIGTERM` handoff
+              lets a replacement `ftpsrv.elf` take over without a reboot.
 
-            Built reproducibly with the Dockerfile (ps5-payload-sdk v0.45). No support promise; prefer upstream once
-            it ships the BFS upload path.
+            Built reproducibly with the Dockerfile (ps5-payload-sdk v0.45).
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

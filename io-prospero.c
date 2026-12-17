@@ -302,8 +302,11 @@ io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t siz
 
 
 int
-io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected) {
+io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected, off_t *written) {
   if(!upload) {
+    if(written) {
+      *written = expected;
+    }
     return 0;
   }
 
@@ -317,6 +320,11 @@ io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected) {
 
   pthread_join(upload->thread, NULL);
   int error = upload->error;
+  if(written) {
+    // Completed batches only. A failed batch may have been truncated back to
+    // this offset, so it is safe to ftruncate() here without extending the file.
+    *written = upload->offset;
+  }
   if(!error && upload->offset != expected) {
     error = EIO;
   }

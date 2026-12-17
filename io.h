@@ -88,8 +88,10 @@ int io_bfs_upload_write(io_bfs_upload_t *upload, int fd, const void *buf, size_t
 
 /**
  * Drain accepted data, verify its length and release the writer.
+ * When written is not NULL, it receives the bytes the writer committed.
+ * That value never exceeds the file's actual size.
  **/
-int io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected);
+int io_bfs_upload_finish(io_bfs_upload_t *upload, off_t expected, off_t *written);
 
 /**
  * Flush file data and metadata when the descriptor points to the internal SSD.
