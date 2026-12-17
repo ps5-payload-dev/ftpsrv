@@ -880,6 +880,25 @@ ftp_store(ftp_env_t *env, const char* arg, bool append) {
   }
 #endif
 
+  // A non-zero REST offset is explicit. Otherwise APPE starts at the size of
+  // the file now that it is open and, on PS5, locked.
+  if(append && !off) {
+    struct stat st;
+
+    if(fstat(fd, &st)) {
+      err = ftp_perror(env);
+      close(fd);
+#ifdef __PROSPERO__
+      if(dirfd >= 0) {
+        close(dirfd);
+      }
+#endif
+      return err;
+    }
+    off = st.st_size;
+    truncate_off = off;
+  }
+
   if(lseek(fd, off, SEEK_CUR) < 0) {
     err = ftp_perror(env);
     close(fd);
@@ -1009,8 +1028,13 @@ transfer_error:
 #endif
   ftp_data_close(env);
   if(fd >= 0) {
-    // Drop any tail past the bytes known to be on disk so REST can resume.
-    ftruncate(fd, truncate_off);
+    struct stat st;
+
+    // Shrink a partial overwrite back to the bytes on disk. Never extend: a
+    // REST past EOF with no received data must leave the existing length.
+    if(!fstat(fd, &st) && truncate_off < st.st_size) {
+      ftruncate(fd, truncate_off);
+    }
     close(fd);
   }
 #ifdef __PROSPERO__
@@ -1033,22 +1057,8 @@ ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
  **/
 int
 ftp_cmd_APPE(ftp_env_t *env, const char* arg) {
-  char pathbuf[PATH_MAX];
-  struct stat statbuf;
-
   if(!arg[0]) {
     return ftp_active_printf(env, "501 Usage: APPE <FILENAME>\r\n");
-  }
-
-  if(!env->data_offset) {
-    ftp_abspath(env, pathbuf, arg);
-    if(stat(pathbuf, &statbuf)) {
-      if(errno != ENOENT) {
-	return ftp_perror(env);
-      }
-      statbuf.st_size = 0;
-    }
-    env->data_offset = statbuf.st_size;
   }
 
   return ftp_store(env, arg, true);
