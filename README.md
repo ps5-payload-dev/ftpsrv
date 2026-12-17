@@ -17,9 +17,9 @@ FTP server for a jailbroken PlayStation 5. It listens on port 2121.
 On top of upstream [v0.23](https://github.com/ps5-payload-dev/ftpsrv/releases/tag/v0.23):
 
 - Faster uploads of an empty file onto the internal SSD, using BFS preallocation (upstream pull request [#34](https://github.com/ps5-payload-dev/ftpsrv/pull/34) by [owendswang](https://github.com/owendswang)), resolved at runtime so a missing export does not stop the server from starting.
-- Durable internal-SSD writes: `STOR` and `APPE` flush the file and its parent directory, and `RNTO` flushes the directories it changes.
-- A running `ftpsrv.elf` exits on `SIGTERM` when a replacement copy starts, so an update can take over without a reboot.
-- Reproducible PS5 builds from the [`Dockerfile`](Dockerfile), published as `v<upstream>-nefarius.N`.
+- Durable internal-SSD writes: `STOR` and `APPE` flush the file and its parent directory, and `RNTO` flushes the directories it changes. A directory flush the filesystem rejects is still reported as success; see [docs/fork-changes.md](docs/fork-changes.md).
+- A running `ftpsrv.elf` exits on `SIGTERM` when a replacement copy starts. A transfer still in progress can be cut off. The replacement takes over without a reboot.
+- PS5 builds from the [`Dockerfile`](Dockerfile), which pins the payload SDK. Releases are tagged `v<upstream>-nefarius.N`. The banner includes the compile time, so two builds are not byte-for-byte identical.
 
 Details are in [docs/fork-changes.md](docs/fork-changes.md).
 
@@ -57,6 +57,8 @@ Tested clients include gFTP, FileZilla, curl, and Thunar. These commands are spe
 - `MTRW` remounts `/preinst`, `/system`, and `/system_ex` writable.
 - `SELF` toggles on-the-fly SELF-to-ELF decryption for that connection. It is on by default.
 - `CHMOD <MODE> <PATH>` sets permission bits. `MODE` is octal.
+
+Decryption is already on for a new connection. `-Q SELF` toggles it off, so this download keeps the original SELF:
 
 ```sh
 curl -o libkernel.sprx -Q SELF ftp://192.0.2.10:2121/system/common/lib/libkernel.sprx

@@ -12,7 +12,9 @@ A `STOR` that starts at offset zero of an empty file on the internal SSD (`bfs` 
 
 ## Durable internal SSD mutations
 
-`STOR` and `APPE` on the internal SSD flush the file and its parent directory before the command reports success. `RNTO` flushes the source and destination directories. The directory descriptors used for the mutation and the flush are the same ones. A sync failure is reported as `451`.
+`STOR` and `APPE` on the internal SSD flush the file and its parent directory before the command reports success. `RNTO` flushes the source and destination directories. The directory descriptors used for the mutation and the flush are the same ones. A file `fsync` failure, and a directory `fsync` failure other than the three below, is reported as `451`.
+
+A directory `fsync` that returns `EINVAL`, `EOPNOTSUPP`, or `ENOSYS` is treated as success. On a filesystem that rejects directory flushes, the command can still report success without the directory having been synced.
 
 A `STOR` path that ends in `/` is rejected with `EISDIR`, including after a symlink component has been resolved. When either side of a rename ends in `/`, the source must be a directory; that check uses `fstatat` with `AT_SYMLINK_NOFOLLOW` after the path is split.
 
@@ -20,6 +22,6 @@ A `STOR` path that ends in `/` is rejected with `EISDIR`, including after a syml
 
 ## Replacing a running server
 
-On startup the PS5 payload asks any other `ftpsrv.elf` to exit with `SIGTERM`, waits, and sends `SIGKILL` if it is still there. The running process handles `SIGTERM` by leaving `ftp_serve` instead of being killed mid-write. A replacement can therefore take over while a title is running, without a reboot.
+On startup the PS5 payload asks any other `ftpsrv.elf` to exit with `SIGTERM`, waits, and sends `SIGKILL` if it is still there. The running process handles `SIGTERM` by stopping its listener and exiting. It does not wait for client threads, so a transfer still in progress can be cut off. A replacement can take over while a title is running, without a reboot.
 
 The listener is non-blocking and shares a poll set with the stop pipe, so the accept loop notices the signal.
