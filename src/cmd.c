@@ -727,7 +727,16 @@ ftp_cmd_REST(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: REST <OFFSET>\r\n");
   }
 
-  env->data_offset = atol(arg);
+  char *end;
+  long long off;
+
+  errno = 0;
+  off = strtoll(arg, &end, 10);
+  if(errno || end == arg || *end || off < 0) {
+    return ftp_active_printf(env, "501 Invalid offset\r\n");
+  }
+
+  env->data_offset = off;
 
   return ftp_active_printf(env, "350 REST OK\r\n");
 }
