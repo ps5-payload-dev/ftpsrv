@@ -35,6 +35,12 @@ along with this program; see the file COPYING. If not, see
 
 
 /**
+ * Upper bound on the length of a command line sent by a client.
+ **/
+#define FTP_MAX_LINE_LEN (PATH_MAX*2 + 1024)
+
+
+/**
  * Map names of commands to function entry points.
  **/
 typedef struct ftp_command {
@@ -136,6 +142,10 @@ ftp_readline(int fd) {
     buffer[position++] = c;
 
     if(position >= bufsize) {
+      if(bufsize >= FTP_MAX_LINE_LEN) {
+	free(buffer);
+	return NULL;
+      }
       bufsize += 1024;
       buffer_backup = buffer;
       buffer = realloc(buffer, bufsize);
