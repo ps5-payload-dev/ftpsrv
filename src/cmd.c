@@ -93,6 +93,7 @@ ftp_data_abort(ftp_env_t *env) {
  */
 int
 ftp_data_open(ftp_env_t *env) {
+  struct timeval tv = {FTP_DATA_TIMEOUT, 0};
   struct sockaddr_in data_addr;
   socklen_t addr_len = sizeof(data_addr);
   struct pollfd pfd;
@@ -138,6 +139,12 @@ ftp_data_open(ftp_env_t *env) {
     return ftp_data_abort(env);
   }
   if(setsockopt(env->data_fd, SOL_SOCKET, SO_RCVBUF, &opt, sizeof(opt)) < 0) {
+    return ftp_data_abort(env);
+  }
+  if(setsockopt(env->data_fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) < 0) {
+    return ftp_data_abort(env);
+  }
+  if(setsockopt(env->data_fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0) {
     return ftp_data_abort(env);
   }
 
