@@ -530,8 +530,11 @@ ftp_cmd_LIST(ftp_env_t *env, const char* arg) {
     gmtime_r(&statbuf.st_mtim.tv_sec, &tm);
     strftime(timebuf, sizeof(timebuf), "%b %d %H:%M", &tm);
     ftp_data_printf(env, "%s %lu %lu %lu %llu %s %s\r\n", modebuf,
-		    statbuf.st_nlink, statbuf.st_uid, statbuf.st_gid,
-		    statbuf.st_size, timebuf, ent->d_name);
+		    (unsigned long)statbuf.st_nlink,
+		    (unsigned long)statbuf.st_uid,
+		    (unsigned long)statbuf.st_gid,
+		    (unsigned long long)statbuf.st_size,
+		    timebuf, ent->d_name);
   }
 
   if(ftp_data_close(env)) {
@@ -614,7 +617,7 @@ ftp_cmd_MLSD(ftp_env_t *env, const char *arg) {
 
     ftp_data_printf(env, "type=%s;size=%llu;modify=%s; %s\r\n",
 		    S_ISDIR(statbuf.st_mode) ? "dir" : "file",
-		    statbuf.st_size, timebuf, ent->d_name);
+		    (unsigned long long)statbuf.st_size, timebuf, ent->d_name);
   }
 
   if(ftp_data_close(env)) {
