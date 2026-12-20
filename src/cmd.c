@@ -68,6 +68,20 @@ ftp_mode_string(mode_t mode, char *buf) {
 
 
 /**
+ * Close a data connection that failed to open.
+ **/
+static int
+ftp_data_abort(ftp_env_t *env) {
+  int err = errno;
+
+  ftp_data_close(env);
+  errno = err;
+
+  return -1;
+}
+
+
+/**
  * Open the data connection.
  */
 int
@@ -86,9 +100,13 @@ ftp_data_open(ftp_env_t *env) {
     }
     if(connect(env->data_fd, (struct sockaddr*)&env->data_addr,
 	       sizeof(env->data_addr))) {
-      return -1;
+      return ftp_data_abort(env);
     }
   } else {
+    if(env->passive_fd < 0) {
+      errno = ENOTCONN;
+      return -1;
+    }
     if((env->data_fd=accept(env->passive_fd, (struct sockaddr*)&data_addr,
 			    &addr_len)) < 0) {
       return -1;
@@ -97,10 +115,10 @@ ftp_data_open(ftp_env_t *env) {
 
   opt = 0x100000;
   if(setsockopt(env->data_fd, SOL_SOCKET, SO_SNDBUF, &opt, sizeof(opt)) < 0) {
-    return -1;
+    return ftp_data_abort(env);
   }
   if(setsockopt(env->data_fd, SOL_SOCKET, SO_RCVBUF, &opt, sizeof(opt)) < 0) {
-    return -1;
+    return ftp_data_abort(env);
   }
 
   return 0;
