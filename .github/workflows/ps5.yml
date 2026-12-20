@@ -43,7 +43,6 @@ jobs:
         name: Payload
         path: |
           ftpsrv-ps5.elf
-          ftpsrv-ps5-install.elf
         if-no-files-found: error
 
   release:
@@ -67,4 +66,3 @@ jobs:
           prerelease: true
           files: |
             ftpsrv-ps5.elf
-            ftpsrv-ps5-install.elf
