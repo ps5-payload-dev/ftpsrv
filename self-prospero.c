@@ -66,6 +66,9 @@ mmap_self(void *addr, size_t len, int prot, int flags, int fd, off_t offset) {
   // restore vnode pagerops
   if(kernel_setlong(KERNEL_ADDRESS_PAGER_TABLE + 2*8,
 		    KERNEL_ADDRESS_PAGER_OPS_VNODE)) {
+    if(data != MAP_FAILED) {
+      munmap(data, len);
+    }
     return MAP_FAILED;
   }
 
@@ -77,6 +80,7 @@ void*
 self_map_segment(int fd, const Elf64_Phdr *phdr, size_t ind) {
   off_t offset = ind << 32;
   uint64_t aligned_vaddr;
+  uint64_t align = phdr->p_align > 1 ? phdr->p_align : 1;
 
   if(kernel_get_fw_version() >= 0x9000000) {
     // for example, for this segment:
@@ -85,12 +89,12 @@ self_map_segment(int fd, const Elf64_Phdr *phdr, size_t ind) {
     // the kernel expects 0x1f4000 in the lower 32 bits, by providing 0 it tells
     // us in the klogs:
     //    self_pager.c(122) self_pager_seg_decode_pindex: off=0, diff=0x1f4000
-    aligned_vaddr = phdr->p_vaddr & ~(phdr->p_align - 1);
+    aligned_vaddr = phdr->p_vaddr & ~(align - 1);
     offset |= aligned_vaddr & (SUPERPAGE_SIZE - 1);
   }
 
   return mmap_self(0, phdr->p_filesz, PROT_READ,
-		   MAP_PRIVATE | MAP_ALIGNED(phdr->p_align),
+		   MAP_PRIVATE | MAP_ALIGNED(align),
 		   fd, offset);
 }
 

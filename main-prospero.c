@@ -16,6 +16,8 @@ along with this program; see the file COPYING. If not, see
 
 #include <errno.h>
 #include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -65,16 +67,19 @@ find_pid(const char* name) {
   }
 
   for(uint8_t *ptr=buf; ptr<(buf+buf_size);) {
+    int ki_structsize;
+    pid_t ki_pid;
+    char ki_tdname[20];
+
     if((size_t)((buf + buf_size) - ptr) < sizeof(int)) {
       break;
     }
-    int ki_structsize = *(int*)ptr;
+    memcpy(&ki_structsize, ptr, sizeof(ki_structsize));
     if(ki_structsize < 467 || (size_t)ki_structsize > (size_t)((buf + buf_size) - ptr)) {
       break;
     }
-    pid_t ki_pid = *(pid_t*)&ptr[72];
-    char ki_tdname[20];
-    memcpy(ki_tdname, &ptr[447], sizeof(ki_tdname) - 1);
+    memcpy(&ki_pid, ptr + 72, sizeof(ki_pid));
+    memcpy(ki_tdname, ptr + 447, sizeof(ki_tdname) - 1);
     ki_tdname[sizeof(ki_tdname) - 1] = '\0';
 
     ptr += ki_structsize;
@@ -104,12 +109,12 @@ terminate_existing(void) {
 
     for(int i=0; i<15; i++) {
       usleep(200000);
-      if(find_pid("ftpsrv.elf") != pid) {
+      if(kill(pid, 0) && errno == ESRCH) {
         break;
       }
     }
 
-    if(find_pid("ftpsrv.elf") == pid) {
+    if(!(kill(pid, 0) && errno == ESRCH)) {
       if(kill(pid, SIGKILL) && errno != ESRCH) {
         FTP_LOG_PERROR("kill");
         return -1;
@@ -130,14 +135,22 @@ main(int argc, char* argv[]) {
   uint16_t port = 2121;
   int notify_user = 1;
   pid_t pid;
-  char c;
+  int c;
+  char *end = NULL;
+  long parsed;
 
   syscall(SYS_thr_set_name, -1, "ftpsrv.elf");
 
-  while((c=getopt(argc, argv, "p:qh")) != (char)-1) {
+  while((c=getopt(argc, argv, "p:qh")) != -1) {
     switch(c) {
     case 'p':
-      port = atoi(optarg);
+      errno = 0;
+      parsed = strtol(optarg, &end, 10);
+      if(errno || !end || *end || parsed < 1 || parsed > 65535) {
+	fprintf(stderr, "invalid port: %s\n", optarg);
+	return EXIT_FAILURE;
+      }
+      port = (uint16_t)parsed;
       break;
 
     case 'q':

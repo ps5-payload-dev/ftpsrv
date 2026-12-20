@@ -24,7 +24,7 @@ along with this program; see the file COPYING. If not, see
 
 int
 io_sendfile(int fd, int s, off_t offset, size_t n) {
-  off_t copied = 0;
+  size_t copied = 0;
   off_t sbytes = 0;
   size_t nbytes;
 
@@ -34,7 +34,12 @@ io_sendfile(int fd, int s, off_t offset, size_t n) {
       nbytes = IO_COPY_BUFSIZE;
     }
 
+    sbytes = 0;
     if(sendfile(fd, s, offset, nbytes, 0, &sbytes, 0) < 0) {
+      if(sbytes > 0) {
+	copied += (size_t)sbytes;
+	offset += sbytes;
+      }
       if(errno == EINTR) {
 	continue;
       }
@@ -46,10 +51,9 @@ io_sendfile(int fd, int s, off_t offset, size_t n) {
       return -1;
     }
 
-    copied += sbytes;
+    copied += (size_t)sbytes;
     offset += sbytes;
   }
 
   return 0;
 }
-

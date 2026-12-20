@@ -14,9 +14,13 @@ You should have received a copy of the GNU General Public License
 along with this program; see the file COPYING. If not, see
 <http://www.gnu.org/licenses/>.  */
 
+#include <errno.h>
 #include <unistd.h>
 #include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "log.h"
 #include "srv.h"
@@ -26,12 +30,20 @@ int
 main(int argc, char* argv[]) {
   uint16_t port = 2121;
   int notify_user = 1;
-  char c;
+  int c;
+  char *end = NULL;
+  long parsed;
 
-  while((c=getopt(argc, argv, "p:h")) != (char)-1) {
+  while((c=getopt(argc, argv, "p:h")) != -1) {
     switch(c) {
     case 'p':
-      port = atoi(optarg);
+      errno = 0;
+      parsed = strtol(optarg, &end, 10);
+      if(errno || !end || *end || parsed < 1 || parsed > 65535) {
+	fprintf(stderr, "invalid port: %s\n", optarg);
+	return 1;
+      }
+      port = (uint16_t)parsed;
       break;
 
     case 'h':

@@ -18,6 +18,7 @@ along with this program; see the file COPYING. If not, see
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -85,18 +86,27 @@ sha256sum(int fd, uint8_t hash[SHA256_BLOCK_SIZE]) {
   uint8_t buf[0x1000] = {0};
   SHA256_CTX sha256;
   struct stat st;
-  off_t n;
+  ssize_t n;
+  off_t off;
 
   if(fstat(fd, &st)) {
     return -1;
   }
 
   sha256_init(&sha256);
-  for(off_t off=0; off<st.st_size;) {
-    if((n=pread(fd, buf, sizeof(buf), off)) < 0) {
+  for(off=0; off<st.st_size;) {
+    n = pread(fd, buf, sizeof(buf), off);
+    if(n < 0) {
+      if(errno == EINTR) {
+	continue;
+      }
       return -1;
     }
-    sha256_update(&sha256, buf, n);
+    if(!n) {
+      errno = EIO;
+      return -1;
+    }
+    sha256_update(&sha256, buf, (size_t)n);
     off += n;
   }
   sha256_final(&sha256, hash);
@@ -142,66 +152,146 @@ zeropad(int fd, off_t off, off_t len) {
 }
 
 
-static size_t
-self_get_elfsize_fd(int fd) {
+static int
+self_magic_ok(uint32_t magic) {
+  return magic == SELF_PS4_MAGIC || magic == SELF_PS5_MAGIC;
+}
+
+
+int
+self_get_elfsize_fd(int fd, size_t *out) {
   self_head_t head;
   Elf64_Ehdr ehdr;
   Elf64_Phdr phdr;
   off_t elf_off;
   size_t size = 0;
 
+  if(!out) {
+    errno = EINVAL;
+    return -1;
+  }
+  *out = 0;
+
+  if(lseek(fd, 0, SEEK_SET) < 0) {
+    return -1;
+  }
+
   if(io_nread(fd, &head, sizeof(head))) {
-    return 0;
+    return -1;
   }
 
-  if(head.magic != SELF_PS4_MAGIC && head.magic != SELF_PS5_MAGIC) {
-    return 0;
+  if(!self_magic_ok(head.magic)) {
+    errno = ENOEXEC;
+    return -1;
   }
 
-  if(lseek(fd, head.num_entries * sizeof(self_entry_t), SEEK_CUR) < 0) {
-    return 0;
+  if(lseek(fd, (off_t)head.num_entries * (off_t)sizeof(self_entry_t), SEEK_CUR) < 0) {
+    return -1;
   }
 
   elf_off = lseek(fd, 0, SEEK_CUR);
+  if(elf_off < 0) {
+    return -1;
+  }
   if(io_nread(fd, &ehdr, sizeof(ehdr))) {
-    return 0;
+    return -1;
   }
 
   if(ehdr.e_ident[0] != 0x7f || ehdr.e_ident[1] != 'E' ||
      ehdr.e_ident[2] != 'L'  || ehdr.e_ident[3] != 'F') {
-    return 0;
+    errno = ENOEXEC;
+    return -1;
   }
 
   if(lseek(fd, elf_off + ehdr.e_phoff, SEEK_SET) < 0) {
-    return 0;
+    return -1;
   }
 
   for(int i=0; i<ehdr.e_phnum; i++) {
+    uint64_t end;
+
     if(io_nread(fd, &phdr, sizeof(phdr))) {
-      return 0;
+      return -1;
     }
-    if(phdr.p_offset + phdr.p_filesz > size) {
-      size = phdr.p_offset + phdr.p_filesz;
+    if(phdr.p_filesz > UINT64_MAX - phdr.p_offset) {
+      errno = EOVERFLOW;
+      return -1;
+    }
+    end = phdr.p_offset + phdr.p_filesz;
+    if(end > SIZE_MAX) {
+      errno = EOVERFLOW;
+      return -1;
+    }
+    if((size_t)end > size) {
+      size = (size_t)end;
     }
   }
 
-  return size;
+  *out = size;
+  return 0;
 }
 
 
-size_t
-self_get_elfsize(const char* path) {
-  size_t size;
+int
+self_get_elfsize(const char* path, size_t *out) {
   int fd;
+  int rc;
 
   if((fd=open(path, O_RDONLY, 0)) < 0) {
     return -1;
   }
 
-  size = self_get_elfsize_fd(fd);
+  rc = self_get_elfsize_fd(fd, out);
   close(fd);
+  return rc;
+}
 
-  return size;
+
+int
+self_probe_at(int dirfd, const char *name, size_t *elf_size) {
+  self_head_t head;
+  struct stat st;
+  ssize_t n;
+  int fd;
+  int rc;
+
+  if(elf_size) {
+    *elf_size = 0;
+  }
+
+  if(fstatat(dirfd, name, &st, 0)) {
+    return -1;
+  }
+  if(!S_ISREG(st.st_mode) || (size_t)st.st_size < sizeof(head)) {
+    return 0;
+  }
+
+  fd = openat(dirfd, name, O_RDONLY);
+  if(fd < 0) {
+    return -1;
+  }
+
+  n = read(fd, &head, sizeof(head));
+  if(n < 0) {
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return -1;
+  }
+  if(n != (ssize_t)sizeof(head) || !self_magic_ok(head.magic)) {
+    close(fd);
+    return 0;
+  }
+
+  rc = 1;
+  if(elf_size) {
+    if(self_get_elfsize_fd(fd, elf_size)) {
+      rc = -1;
+    }
+  }
+
+  close(fd);
+  return rc;
 }
 
 
@@ -219,11 +309,15 @@ self_extract_elf(int self_fd, int elf_fd) {
   off_t off;
 
   // Ensure wholes in the ELF file are all zeroed out
-  elf_size = self_get_elfsize_fd(self_fd);
-  if(zeropad(elf_fd, 0, elf_size)) {
+  if(self_get_elfsize_fd(self_fd, &elf_size)) {
     return -1;
   }
-  lseek(self_fd, 0, SEEK_SET);
+  if(zeropad(elf_fd, 0, (off_t)elf_size)) {
+    return -1;
+  }
+  if(lseek(self_fd, 0, SEEK_SET) < 0) {
+    return -1;
+  }
 
   // Read the SELF header
   if(io_nread(self_fd, &head, sizeof(head))) {
@@ -231,7 +325,7 @@ self_extract_elf(int self_fd, int elf_fd) {
   }
 
   // Sanity check the SELF header
-  if(head.magic != SELF_PS4_MAGIC && head.magic != SELF_PS5_MAGIC) {
+  if(!self_magic_ok(head.magic)) {
     errno = ENOEXEC;
     return -1;
   }
@@ -397,7 +491,7 @@ self_is_valid(const char* path) {
     return 0;
   }
 
-  if(head.magic != SELF_PS4_MAGIC && head.magic != SELF_PS5_MAGIC) {
+  if(!self_magic_ok(head.magic)) {
     close(fd);
     return 0;
   }

@@ -16,7 +16,6 @@ along with this program; see the file COPYING. If not, see
 
 #include <sys/types.h>
 #include <sys/socket.h>
-#include <sys/types.h>
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -27,6 +26,7 @@ along with this program; see the file COPYING. If not, see
 #include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -104,12 +104,17 @@ static ftp_command_t commands[] = {
   {"CDUP", ftp_cmd_CDUP},
   {"CWD",  ftp_cmd_CWD},
   {"DELE", ftp_cmd_DELE},
+  {"EPSV", ftp_cmd_EPSV},
   {"FEAT", ftp_cmd_FEAT},
   {"LIST", ftp_cmd_LIST},
+  {"MDTM", ftp_cmd_MDTM},
   {"MKD",  ftp_cmd_MKD},
   {"MLSD", ftp_cmd_MLSD},
+  {"MLST", ftp_cmd_MLST},
   {"NOOP", ftp_cmd_NOOP},
+  {"OPTS", ftp_cmd_OPTS},
   {"PASV", ftp_cmd_PASV},
+  {"PASS", ftp_cmd_PASS},
   {"PORT", ftp_cmd_PORT},
   {"PWD",  ftp_cmd_PWD},
   {"QUIT", ftp_cmd_QUIT},
@@ -150,55 +155,82 @@ static ftp_command_t commands[] = {
 static int nb_ftp_commands = (sizeof(commands)/sizeof(ftp_command_t));
 
 
-/**
- * Read a line from a file descriptor.
- **/
-static char*
-ftp_readline(int fd) {
-  int bufsize = 1024;
-  int position = 0;
-  char *buffer_backup;
-  char *buffer = calloc(bufsize, sizeof(char));
-  char c;
+static int
+ftp_ctrl_fill(ftp_env_t *env) {
+  ssize_t n;
 
-  if(!buffer) {
-    FTP_LOG_PERROR("malloc");
-    return NULL;
+  if(env->ctrl_pos < env->ctrl_len) {
+    if(env->ctrl_pos) {
+      memmove(env->ctrlbuf, env->ctrlbuf + env->ctrl_pos,
+	      env->ctrl_len - env->ctrl_pos);
+      env->ctrl_len -= env->ctrl_pos;
+      env->ctrl_pos = 0;
+    }
+    if(env->ctrl_len == sizeof(env->ctrlbuf)) {
+      return 0;
+    }
+  } else {
+    env->ctrl_len = 0;
+    env->ctrl_pos = 0;
   }
 
   while(1) {
-    int len = read(fd, &c, 1);
-    if(len == -1 && errno == EINTR) {
-      continue;
+    n = read(env->active_fd, env->ctrlbuf + env->ctrl_len,
+	     sizeof(env->ctrlbuf) - env->ctrl_len);
+    if(n < 0) {
+      if(errno == EINTR) {
+	continue;
+      }
+      return -1;
     }
-
-    if(len <= 0) {
-      free(buffer);
-      return NULL;
+    if(!n) {
+      return env->ctrl_len ? 0 : 0;
     }
+    env->ctrl_len += (size_t)n;
+    return 0;
+  }
+}
 
-    if(c == '\r') {
-      buffer[position] = '\0';
-      position = 0;
-      continue;
-    }
 
-    if(c == '\n') {
-      return buffer;
-    }
+/**
+ * Read a line from the control connection.
+ * Returns 1 on a complete line, 0 on EOF, -1 on I/O error, -2 if too long.
+ **/
+int
+ftp_readline(ftp_env_t *env, char *buf, size_t bufsize) {
+  size_t position = 0;
 
-    buffer[position++] = c;
+  if(!bufsize) {
+    errno = EINVAL;
+    return -1;
+  }
 
-    if(position >= bufsize) {
-      bufsize += 1024;
-      buffer_backup = buffer;
-      buffer = realloc(buffer, bufsize);
-      if(!buffer) {
-	FTP_LOG_PERROR("realloc");
-	free(buffer_backup);
-	return NULL;
+  while(1) {
+    if(env->ctrl_pos >= env->ctrl_len) {
+      if(ftp_ctrl_fill(env)) {
+	return -1;
+      }
+      if(env->ctrl_pos >= env->ctrl_len) {
+	return 0;
       }
     }
+
+    unsigned char c = (unsigned char)env->ctrlbuf[env->ctrl_pos++];
+
+    if(c == '\n') {
+      if(position && buf[position - 1] == '\r') {
+	position--;
+      }
+      buf[position] = '\0';
+      return 1;
+    }
+
+    if(position + 1 >= bufsize) {
+      buf[bufsize - 1] = '\0';
+      return -2;
+    }
+
+    buf[position++] = (char)c;
   }
 }
 
@@ -258,13 +290,15 @@ static void*
 ftp_thread(void *args) {
   ftp_env_t env;
   bool running;
-  char *line;
+  char line[FTP_MAX_LINE + 1];
   char* cmd;
   int opt;
+  int rc;
 
+  memset(&env, 0, sizeof(env));
   env.data_fd     = -1;
   env.passive_fd  = -1;
-  env.active_fd   = (int)(long)args;
+  env.active_fd   = (int)(intptr_t)args;
 
   env.type        = 'I';
   env.data_offset = 0;
@@ -288,7 +322,12 @@ ftp_thread(void *args) {
   }
 
   while(running) {
-    if(!(line=ftp_readline(env.active_fd))) {
+    rc = ftp_readline(&env, line, sizeof(line));
+    if(rc == 0 || rc == -1) {
+      break;
+    }
+    if(rc == -2) {
+      ftp_active_printf(&env, "500 Line too long\r\n");
       break;
     }
 
@@ -300,19 +339,17 @@ ftp_thread(void *args) {
     if(ftp_execute(&env, cmd)) {
       running = false;
     }
-
-    free(line);
   }
 
-  if(env.active_fd > 0) {
+  if(env.active_fd >= 0) {
     close(env.active_fd);
   }
 
-  if(env.passive_fd > 0) {
+  if(env.passive_fd >= 0) {
     close(env.passive_fd);
   }
 
-  if(env.data_fd > 0) {
+  if(env.data_fd >= 0) {
     close(env.data_fd);
   }
 
@@ -482,7 +519,7 @@ ftp_serve(uint16_t port, int notify_user) {
       continue;
     }
 
-    if(!pthread_create(&trd, NULL, ftp_thread, (void*)(long)connfd)) {
+    if(!pthread_create(&trd, NULL, ftp_thread, (void*)(intptr_t)connfd)) {
       pthread_detach(trd);
     } else {
       close(connfd);

@@ -17,6 +17,7 @@ along with this program; see the file COPYING. If not, see
 #pragma once
 
 #include <elf.h>
+#include <stddef.h>
 #include <stdint.h>
 
 
@@ -97,11 +98,28 @@ int self_extract_elf(int self_fd, int elf_fd);
 
 /**
  * Check if the given path is a SELF file.
+ * Returns 1 if SELF, 0 if not, -1 on error.
  **/
 int self_is_valid(const char* path);
 
 
 /**
  * Compute the size of the ELF file embedded within the given SELF file.
+ * Returns 0 on success and stores the size in *out. Returns -1 on error.
  **/
-size_t self_get_elfsize(const char* path);
+int self_get_elfsize(const char* path, size_t *out);
+
+
+/**
+ * Compute the size of the ELF embedded in an already-open SELF descriptor.
+ * The descriptor offset is unspecified afterwards. Returns 0 on success.
+ **/
+int self_get_elfsize_fd(int fd, size_t *out);
+
+
+/**
+ * Probe a directory entry for SELF metadata.
+ * Returns 1 if the entry is a SELF (and *elf_size is set when non-NULL),
+ * 0 if it is not a SELF, or -1 on error.
+ **/
+int self_probe_at(int dirfd, const char *name, size_t *elf_size);

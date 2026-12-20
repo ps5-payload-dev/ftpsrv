@@ -18,7 +18,19 @@ along with this program; see the file COPYING. If not, see
 
 #include <limits.h>
 #include <netinet/in.h>
+#include <stddef.h>
 #include <unistd.h>
+
+
+/**
+ * Maximum length of one FTP control-connection command line, excluding CR/LF.
+ **/
+#define FTP_MAX_LINE (PATH_MAX + 128)
+
+/**
+ * Size of the control-connection read buffer.
+ **/
+#define FTP_CTRL_BUFSIZE 4096
 
 
 /**
@@ -37,6 +49,10 @@ typedef struct ftp_env {
   struct sockaddr_in data_addr;
   void *readbuf;
   size_t readbuf_size;
+
+  char ctrlbuf[FTP_CTRL_BUFSIZE];
+  size_t ctrl_len;
+  size_t ctrl_pos;
 } ftp_env_t;
 
 
@@ -53,12 +69,17 @@ int ftp_cmd_APPE(ftp_env_t *env, const char* arg);
 int ftp_cmd_CDUP(ftp_env_t *env, const char* arg);
 int ftp_cmd_CWD (ftp_env_t *env, const char* arg);
 int ftp_cmd_DELE(ftp_env_t *env, const char* arg);
+int ftp_cmd_EPSV(ftp_env_t *env, const char* arg);
 int ftp_cmd_FEAT(ftp_env_t *env, const char* arg);
 int ftp_cmd_LIST(ftp_env_t *env, const char* arg);
+int ftp_cmd_MDTM(ftp_env_t *env, const char* arg);
 int ftp_cmd_MKD (ftp_env_t *env, const char* arg);
 int ftp_cmd_MLSD(ftp_env_t *env, const char* arg);
+int ftp_cmd_MLST(ftp_env_t *env, const char* arg);
 int ftp_cmd_NOOP(ftp_env_t *env, const char* arg);
+int ftp_cmd_OPTS(ftp_env_t *env, const char* arg);
 int ftp_cmd_PASV(ftp_env_t *env, const char* arg);
+int ftp_cmd_PASS(ftp_env_t *env, const char* arg);
 int ftp_cmd_PORT(ftp_env_t *env, const char* arg);
 int ftp_cmd_PWD (ftp_env_t *env, const char* arg);
 int ftp_cmd_QUIT(ftp_env_t *env, const char* arg);
@@ -98,8 +119,9 @@ int ftp_active_printf(ftp_env_t *env, const char *fmt, ...);
 
 /**
  * Resolve a path to its absolute path.
+ * Returns 0 on success, or -1 with errno set (ENAMETOOLONG, EINVAL).
  **/
-void ftp_abspath(ftp_env_t *env, char *abspath, const char *path);
+int ftp_abspath(ftp_env_t *env, char *abspath, size_t abspath_size, const char *path);
 
 
 /**
@@ -118,3 +140,10 @@ int ftp_data_open(ftp_env_t *env);
  * Close an existing data connection.
  **/
 int ftp_data_close(ftp_env_t *env);
+
+
+/**
+ * Read one control-connection line into buf.
+ * Returns 1 on a complete line, 0 on EOF, -1 on I/O error, -2 if the line is too long.
+ **/
+int ftp_readline(ftp_env_t *env, char *buf, size_t bufsize);

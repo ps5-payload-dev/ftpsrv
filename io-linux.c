@@ -24,7 +24,7 @@ along with this program; see the file COPYING. If not, see
 
 int
 io_sendfile(int in_fd, int out_fd, off_t offset, size_t n) {
-  off_t copied = 0;
+  size_t copied = 0;
   size_t count;
   ssize_t r;
 
@@ -45,9 +45,8 @@ io_sendfile(int in_fd, int out_fd, off_t offset, size_t n) {
       return -1;
     }
 
-    copied += r;
+    copied += (size_t)r;
   }
 
   return 0;
 }
-
