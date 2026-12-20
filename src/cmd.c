@@ -479,8 +479,8 @@ ftp_cmd_FEAT(ftp_env_t *env, const char *arg) {
  **/
 int
 ftp_cmd_LIST(ftp_env_t *env, const char* arg) {
-  const char *p = env->cwd;
-  char pathbuf[PATH_MAX*3];
+  char pathbuf[PATH_MAX*2];
+  char p[PATH_MAX];
   struct dirent *ent;
   struct stat statbuf;
   char timebuf[20];
@@ -489,8 +489,18 @@ ftp_cmd_LIST(ftp_env_t *env, const char* arg) {
   DIR *dir;
   int err;
 
-  if(arg[0] && arg[0] != '-') {
-    p = arg;
+  // skip options, e.g., "LIST -la /path"
+  while(arg[0] == '-') {
+    while(arg[0] && arg[0] != ' ') {
+      arg++;
+    }
+    while(arg[0] == ' ') {
+      arg++;
+    }
+  }
+
+  if(ftp_abspath(env, p, arg)) {
+    return ftp_perror(env);
   }
 
   if(!(dir=opendir(p))) {
@@ -506,12 +516,7 @@ ftp_cmd_LIST(ftp_env_t *env, const char* arg) {
   ftp_active_printf(env, "150 Opening data transfer\r\n");
 
   while((ent=readdir(dir))) {
-    if(p[0] == '/') {
-      snprintf(pathbuf, sizeof(pathbuf), "%s/%s", p, ent->d_name);
-    } else {
-      snprintf(pathbuf, sizeof(pathbuf), "/%s/%s/%s", env->cwd, p,
-	       ent->d_name);
-    }
+    snprintf(pathbuf, sizeof(pathbuf), "%s/%s", p, ent->d_name);
 
     if(stat(pathbuf, &statbuf) != 0) {
       continue;
