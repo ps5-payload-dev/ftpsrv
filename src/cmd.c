@@ -20,6 +20,7 @@ along with this program; see the file COPYING. If not, see
 #include <inttypes.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -35,6 +36,12 @@ along with this program; see the file COPYING. If not, see
 #include "io.h"
 #include "log.h"
 #include "self.h"
+
+
+/**
+ * Seconds to wait for activity on a data connection.
+ **/
+#define FTP_DATA_TIMEOUT 60
 
 
 /**
@@ -88,7 +95,9 @@ int
 ftp_data_open(ftp_env_t *env) {
   struct sockaddr_in data_addr;
   socklen_t addr_len = sizeof(data_addr);
+  struct pollfd pfd;
   int opt;
+  int ret;
 
   if(env->data_fd != -1) {
     ftp_data_close(env);
@@ -107,6 +116,17 @@ ftp_data_open(ftp_env_t *env) {
       errno = ENOTCONN;
       return -1;
     }
+
+    pfd.fd = env->passive_fd;
+    pfd.events = POLLIN;
+    ret = poll(&pfd, 1, FTP_DATA_TIMEOUT * 1000);
+    if(ret == 0) {
+      errno = ETIMEDOUT;
+    }
+    if(ret <= 0) {
+      return -1;
+    }
+
     if((env->data_fd=accept(env->passive_fd, (struct sockaddr*)&data_addr,
 			    &addr_len)) < 0) {
       return -1;
