@@ -949,6 +949,10 @@ ftp_cmd_SIZE(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "550 No such file or directory\r\n");
   }
 
+  if(S_ISDIR(st.st_mode)) {
+    return ftp_active_printf(env, "550 Not a file\r\n");
+  }
+
   if(env->self2elf) {
     if((size=self_get_elfsize(pathbuf))) {
       st.st_size = size;
