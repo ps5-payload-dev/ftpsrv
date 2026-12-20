@@ -113,12 +113,19 @@ ftp_data_open(ftp_env_t *env) {
 static int
 ftp_data_printf(ftp_env_t *env, const char *fmt, ...) {
   char buf[0x1000];
-  size_t len = 0;
   va_list args;
+  int len = 0;
 
   va_start(args, fmt);
   len = vsnprintf(buf, sizeof(buf), fmt, args);
   va_end(args);
+
+  if(len < 0) {
+    return -1;
+  }
+  if(len >= sizeof(buf)) {
+    len = sizeof(buf) - 1;
+  }
 
   if(io_nwrite(env->data_fd, buf, len)) {
     return -1;
@@ -159,12 +166,19 @@ ftp_data_close(ftp_env_t *env) {
 int
 ftp_active_printf(ftp_env_t *env, const char *fmt, ...) {
   char buf[0x1000];
-  size_t len = 0;
   va_list args;
+  int len = 0;
 
   va_start(args, fmt);
   len = vsnprintf(buf, sizeof(buf), fmt, args);
   va_end(args);
+
+  if(len < 0) {
+    return -1;
+  }
+  if(len >= sizeof(buf)) {
+    len = sizeof(buf) - 1;
+  }
 
   if(io_nwrite(env->active_fd, buf, len)) {
     return -1;
