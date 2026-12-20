@@ -4,11 +4,9 @@ on:
   push:
     paths-ignore:
       - "**/*.md"
-      - "**/*.txt"
   pull_request:
     paths-ignore:
       - "**/*.md"
-      - "**/*.txt"
   workflow_dispatch:
 
 jobs:
@@ -35,13 +33,14 @@ jobs:
 
     - name: Build Payload
       run: |
-        make -f Makefile.ps4 clean all
+        $PS4_PAYLOAD_SDK/bin/orbis-cmake -B build
+        cmake --build build
 
     - name: Upload Payload
       uses: actions/upload-artifact@v4
       with:
         name: Payload
-        path: ftpsrv-ps4.elf
+        path: build/ftpsrv-ps4.elf
         if-no-files-found: error
 
   release:

@@ -4,11 +4,9 @@ on:
   push:
     paths-ignore:
       - "**/*.md"
-      - "**/*.txt"
   pull_request:
     paths-ignore:
       - "**/*.md"
-      - "**/*.txt"
   workflow_dispatch:
 
 jobs:
@@ -35,14 +33,14 @@ jobs:
 
     - name: Build Payload
       run: |
-        make -f Makefile.ps5 clean all
+        $PS5_PAYLOAD_SDK/bin/prospero-cmake -B build
+        cmake --build build
 
     - name: Upload Payload
       uses: actions/upload-artifact@v4
       with:
         name: Payload
-        path: |
-          ftpsrv-ps5.elf
+        path: build/ftpsrv-ps5.elf
         if-no-files-found: error
 
   release:
