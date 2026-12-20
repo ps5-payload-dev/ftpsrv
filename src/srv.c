@@ -378,11 +378,18 @@ ftp_serve(uint16_t port, int notify_user) {
     return -1;
   }
 
-  addr_len = sizeof(client_addr);
-
   while(1) {
+    addr_len = sizeof(client_addr);
     if((connfd=accept(srvfd, (struct sockaddr*)&client_addr, &addr_len)) < 0) {
+      if(errno == EINTR || errno == ECONNABORTED) {
+	continue;
+      }
       FTP_LOG_PERROR("accept");
+      if(errno == EMFILE || errno == ENFILE || errno == ENOBUFS ||
+	 errno == ENOMEM) {
+	sleep(1);
+	continue;
+      }
       break;
     }
 
