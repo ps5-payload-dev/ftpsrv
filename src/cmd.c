@@ -1073,11 +1073,16 @@ ftp_cmd_SYST(ftp_env_t *env, const char* arg) {
  **/
 int
 ftp_cmd_TYPE(ftp_env_t *env, const char* arg) {
-  env->type = arg[0];
-
   switch(arg[0]) {
   case 'A':
+  case 'a':
+    env->type = 'A';
+    return ftp_active_printf(env, "200 Type set to %c\r\n", env->type);
   case 'I':
+  case 'i':
+  case 'L':
+  case 'l':
+    env->type = 'I';
     return ftp_active_printf(env, "200 Type set to %c\r\n", env->type);
   default:
     return ftp_active_printf(env, "501 Invalid argument to TYPE\r\n");
