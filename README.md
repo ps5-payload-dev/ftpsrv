@@ -18,39 +18,29 @@ john@localhost:ftpsrv$ curl -o libkernel.sprx -Q SELF ftp://ps5:2121/system/comm
 
 ## Building for the PS4
 Assuming you have the [ps4-payload-sdk][sdk-ps4] installed on a POSIX machine,
-the FTP server can be compiled using the following two commands:
+the FTP server can be compiled using the following commands:
 ```console
 john@localhost:ftpsrv$ export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk
-john@localhost:ftpsrv$ make -f Makefile.ps4
+john@localhost:ftpsrv$ $PS4_PAYLOAD_SDK/bin/orbis-cmake -B build
+john@localhost:ftpsrv$ cmake --build build
 ```
 
 ## Building for the PS5
 Assuming you have the [ps5-payload-sdk][sdk-ps5] installed on a POSIX machine,
-the FTP server can be compiled using the following two commands:
+the FTP server can be compiled using the following commands:
 ```console
 john@localhost:ftpsrv$ export PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk
-john@localhost:ftpsrv$ make -f Makefile.ps5
+john@localhost:ftpsrv$ $PS5_PAYLOAD_SDK/bin/prospero-cmake -B build
+john@localhost:ftpsrv$ cmake --build build
 ```
 
 ## Building for GNU/Linux systems
 Assuming you have a compiler toolchain installed on your GNU/Linux system,
-the FTP server can be compiled using the following command:
+the FTP server can be compiled using the following commands:
 ```console
-john@localhost:ftpsrv$ make -f Makefile.posix
+john@localhost:ftpsrv$ cmake -B build
+john@localhost:ftpsrv$ cmake --build build
 ```
-
-## Installing on the PS5
-On the PS5, ftpsrv can be installed to disk and then launched from the standard
-Sony shell UI assuming [websrv][websrv] is running. To perform the install,
-deploy the install payload to an ELF loader, e.g.,
-```console
-john@localhost:~$ export PS5_HOST=ps5
-john@localhost:~$ export PS5_PORT=9021
-john@localhost:~$ export PS5_PAYLOAD=https://github.com/ps5-payload-dev/ftpsrv/releases/latest/download/ftpsrv-ps5-install.elf
-john@localhost:~$ echo "$PS5_PAYLOAD" | nc -q0 $PS5_HOST $PS5_PORT
-```
-If the install is successful, a new item appears in the Sony shell UI that can
-be used launch ftpsrv when [websrv][websrv] is running.
 
 ## Known issues
 - Some PS5 firmwares below vesion 4 contains a kernel bug where reading from some SELF
@@ -70,5 +60,4 @@ ftpsrv is licensed under the GPLv3+.
 
 [sdk-ps4]: https://github.com/ps4-payload-dev/sdk
 [sdk-ps5]: https://github.com/ps5-payload-dev/sdk
-[websrv]: https://github.com/ps5-payload-dev/websrv
 [issues]: https://github.com/ps5-payload-dev/ftpsrv/issues/new
