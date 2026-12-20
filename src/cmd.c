@@ -141,7 +141,7 @@ ftp_data_printf(ftp_env_t *env, const char *fmt, ...) {
   if(len < 0) {
     return -1;
   }
-  if(len >= sizeof(buf)) {
+  if((size_t)len >= sizeof(buf)) {
     len = sizeof(buf) - 1;
   }
 
@@ -194,7 +194,7 @@ ftp_active_printf(ftp_env_t *env, const char *fmt, ...) {
   if(len < 0) {
     return -1;
   }
-  if(len >= sizeof(buf)) {
+  if((size_t)len >= sizeof(buf)) {
     len = sizeof(buf) - 1;
   }
 
