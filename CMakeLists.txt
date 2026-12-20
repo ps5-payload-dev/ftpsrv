@@ -41,7 +41,7 @@ set(FTPSRV_PS5_SRC
 
 
 #
-# CFLAGS
+# Version info
 #
 execute_process(
     COMMAND git describe --abbrev=6 --dirty --always --tags
@@ -57,12 +57,15 @@ add_compile_definitions(VERSION_TAG="${VERSION_TAG}")
 #
 if(PS4_PAYLOAD_SDK)
     add_executable(ftpsrv-ps4.elf ${FTPSRV_PS4_SRC})
+    target_compile_options(ftpsrv-ps4.elf PRIVATE -Wall -Werror)
 
 elseif(PS5_PAYLOAD_SDK)
     add_executable(ftpsrv-ps5.elf ${FTPSRV_PS5_SRC})
+    target_compile_options(ftpsrv-ps5.elf PRIVATE -Wall -Werror)
 
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_executable(ftpsrv ${FTPSRV_LINUX_SRC})
+    target_compile_options(ftpsrv PRIVATE -Wall -Werror)
 
 else()
     message(FATAL_ERROR "Unsupported target: ${CMAKE_SYSTEM_NAME}")
