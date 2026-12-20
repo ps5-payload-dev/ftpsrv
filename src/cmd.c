@@ -388,19 +388,21 @@ ftp_cmd_CDUP(ftp_env_t *env, const char* arg) {
 int
 ftp_cmd_CHMOD(ftp_env_t *env, const char* arg) {
   char pathbuf[PATH_MAX];
-  mode_t mode = 0;
-  const char* ptr;
+  char *end;
+  long mode;
 
-  if(!arg[0] || !(ptr=strstr(arg, " "))) {
+  errno = 0;
+  mode = strtol(arg, &end, 8);
+  if(errno || end == arg || *end != ' ' || !end[1] ||
+     mode < 0 || mode > 07777) {
     return ftp_active_printf(env, "501 Usage: CHMOD <MODE> <PATH>\r\n");
   }
 
-  mode = strtol(arg, 0, 8);
-  if(ftp_abspath(env, pathbuf, ptr+1)) {
+  if(ftp_abspath(env, pathbuf, end+1)) {
     return ftp_perror(env);
   }
 
-  if(chmod(pathbuf, mode)) {
+  if(chmod(pathbuf, (mode_t)mode)) {
     return ftp_perror(env);
   }
 
