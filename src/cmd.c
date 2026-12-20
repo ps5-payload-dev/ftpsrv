@@ -455,7 +455,7 @@ ftp_cmd_DELE(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
-  return ftp_active_printf(env, "226 File deleted\r\n");
+  return ftp_active_printf(env, "250 File deleted\r\n");
 }
 
 
@@ -574,7 +574,7 @@ ftp_cmd_MKD(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
-  return ftp_active_printf(env, "226 Directory created\r\n");
+  return ftp_active_printf(env, "257 \"%s\" directory created\r\n", pathbuf);
 }
 
 
@@ -867,7 +867,7 @@ ftp_cmd_RMD(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
-  return ftp_active_printf(env, "226 Directory deleted\r\n");
+  return ftp_active_printf(env, "250 Directory deleted\r\n");
 }
 
 
@@ -923,7 +923,7 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
   }
 
   env->rename_path[0] = '\0';
-  return ftp_active_printf(env, "226 Path renamed\r\n");
+  return ftp_active_printf(env, "250 Path renamed\r\n");
 }
 
 
@@ -1126,9 +1126,9 @@ ftp_cmd_SELF(ftp_env_t *env, const char* arg) {
   env->self2elf = !env->self2elf;
 
   if(env->self2elf) {
-    return ftp_active_printf(env, "226 SELF transfer mode enabled\r\n");
+    return ftp_active_printf(env, "200 SELF transfer mode enabled\r\n");
   } else {
-    return ftp_active_printf(env, "226 SELF transfer mode disabled\r\n");
+    return ftp_active_printf(env, "200 SELF transfer mode disabled\r\n");
   }
 }
 
