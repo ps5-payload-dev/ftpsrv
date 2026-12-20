@@ -125,12 +125,11 @@ ftp_readline(int fd) {
     }
 
     if(c == '\r') {
-      buffer[position] = '\0';
-      position = 0;
       continue;
     }
 
     if(c == '\n') {
+      buffer[position] = '\0';
       return buffer;
     }
 
