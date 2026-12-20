@@ -224,16 +224,72 @@ ftp_perror(ftp_env_t *env) {
 /**
  * Create an absolute path from the current working directory.
  **/
-void
+int
 ftp_abspath(ftp_env_t *env, char *abspath, const char *path) {
-  char buf[PATH_MAX+1];
+  const char *p, *end;
+  size_t pos = 0;
+  size_t len;
 
+  abspath[0] = '\0';
+
+  // relative paths are resolved from cwd, which is already normalized
   if(path[0] != '/') {
-    snprintf(buf, sizeof(buf), "%s/%s", env->cwd, path);
-    strncpy(abspath, buf, PATH_MAX);
-  } else {
-    strncpy(abspath, path, PATH_MAX);
+    len = strlen(env->cwd);
+    if(len >= PATH_MAX) {
+      errno = ENAMETOOLONG;
+      return -1;
+    }
+    memcpy(abspath, env->cwd, len + 1);
+    pos = len;
+    if(pos == 1) {
+      pos = 0; // cwd is "/"
+    }
   }
+
+  for(p=path; *p; p=end) {
+    while(*p == '/') {
+      p++;
+    }
+    if(!*p) {
+      break;
+    }
+
+    end = strchr(p, '/');
+    if(!end) {
+      end = p + strlen(p);
+    }
+    len = end - p;
+
+    if(len == 1 && p[0] == '.') {
+      continue;
+    }
+
+    if(len == 2 && p[0] == '.' && p[1] == '.') {
+      while(pos > 0 && abspath[pos-1] != '/') {
+	pos--;
+      }
+      if(pos > 0) {
+	pos--;
+      }
+      continue;
+    }
+
+    if(pos + 1 + len >= PATH_MAX) {
+      abspath[0] = '\0';
+      errno = ENAMETOOLONG;
+      return -1;
+    }
+    abspath[pos++] = '/';
+    memcpy(abspath + pos, p, len);
+    pos += len;
+  }
+
+  if(pos == 0) {
+    abspath[pos++] = '/';
+  }
+  abspath[pos] = '\0';
+
+  return 0;
 }
 
 
@@ -340,7 +396,9 @@ ftp_cmd_CHMOD(ftp_env_t *env, const char* arg) {
   }
 
   mode = strtol(arg, 0, 8);
-  ftp_abspath(env, pathbuf, ptr+1);
+  if(ftp_abspath(env, pathbuf, ptr+1)) {
+    return ftp_perror(env);
+  }
 
   if(chmod(pathbuf, mode)) {
     return ftp_perror(env);
@@ -362,7 +420,9 @@ ftp_cmd_CWD(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: CWD <PATH>\r\n");
   }
 
-  ftp_abspath(env, pathbuf, arg);
+  if(ftp_abspath(env, pathbuf, arg)) {
+    return ftp_perror(env);
+  }
   if(stat(pathbuf, &st)) {
     return ftp_perror(env);
   }
@@ -388,7 +448,9 @@ ftp_cmd_DELE(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: DELE <FILENAME>\r\n");
   }
 
-  ftp_abspath(env, pathbuf, arg);
+  if(ftp_abspath(env, pathbuf, arg)) {
+    return ftp_perror(env);
+  }
   if(remove(pathbuf)) {
     return ftp_perror(env);
   }
@@ -492,7 +554,9 @@ ftp_cmd_MKD(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: MKD <DIRNAME>\r\n");
   }
 
-  ftp_abspath(env, pathbuf, arg);
+  if(ftp_abspath(env, pathbuf, arg)) {
+    return ftp_perror(env);
+  }
   if(mkdir(pathbuf, 0777)) {
     return ftp_perror(env);
   }
@@ -732,7 +796,9 @@ ftp_cmd_RETR(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: RETR <PATH>\r\n");
   }
 
-  ftp_abspath(env, path, arg);
+  if(ftp_abspath(env, path, arg)) {
+    return ftp_perror(env);
+  }
   if((fd=open(path, O_RDONLY, 0)) < 0) {
     return ftp_perror(env);
   }
@@ -759,7 +825,9 @@ ftp_cmd_RMD(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: RMD <DIRNAME>\r\n");
   }
 
-  ftp_abspath(env, pathbuf, arg);
+  if(ftp_abspath(env, pathbuf, arg)) {
+    return ftp_perror(env);
+  }
   if(rmdir(pathbuf)) {
     return ftp_perror(env);
   }
@@ -779,7 +847,9 @@ ftp_cmd_RNFR(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: RNFR <PATH>\r\n");
   }
 
-  ftp_abspath(env, env->rename_path, arg);
+  if(ftp_abspath(env, env->rename_path, arg)) {
+    return ftp_perror(env);
+  }
   if(stat(env->rename_path, &st)) {
     return ftp_perror(env);
   }
@@ -804,7 +874,9 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
-  ftp_abspath(env, pathbuf, arg);
+  if(ftp_abspath(env, pathbuf, arg)) {
+    return ftp_perror(env);
+  }
   if(rename(env->rename_path, pathbuf)) {
     return ftp_perror(env);
   }
@@ -826,7 +898,9 @@ ftp_cmd_SIZE(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: SIZE <FILENAME>\r\n");
   }
 
-  ftp_abspath(env, pathbuf, arg);
+  if(ftp_abspath(env, pathbuf, arg)) {
+    return ftp_perror(env);
+  }
   if(stat(pathbuf, &st)) {
     return ftp_active_printf(env, "550 No such file or directory\r\n");
   }
@@ -862,7 +936,9 @@ ftp_cmd_STOR(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "504 STOR in ASCII mode is not supported\r\n");
   }
 
-  ftp_abspath(env, pathbuf, arg);
+  if(ftp_abspath(env, pathbuf, arg)) {
+    return ftp_perror(env);
+  }
   if((fd=open(pathbuf, O_CREAT | O_WRONLY, 0777)) < 0) {
     return ftp_perror(env);
   }
@@ -932,7 +1008,9 @@ ftp_cmd_APPE(ftp_env_t *env, const char* arg) {
   }
 
   if(!env->data_offset) {
-    ftp_abspath(env, pathbuf, arg);
+    if(ftp_abspath(env, pathbuf, arg)) {
+      return ftp_perror(env);
+    }
     if(stat(pathbuf, &statbuf)) {
       if(errno != ENOENT) {
 	return ftp_perror(env);

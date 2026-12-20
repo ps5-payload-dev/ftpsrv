@@ -99,7 +99,7 @@ int ftp_active_printf(ftp_env_t *env, const char *fmt, ...);
 /**
  * Resolve a path to its absolute path.
  **/
-void ftp_abspath(ftp_env_t *env, char *abspath, const char *path);
+int ftp_abspath(ftp_env_t *env, char *abspath, const char *path);
 
 
 /**
