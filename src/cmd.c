@@ -886,6 +886,7 @@ ftp_cmd_RNFR(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
   if(stat(env->rename_path, &st)) {
+    env->rename_path[0] = '\0';
     return ftp_perror(env);
   }
 
@@ -905,7 +906,12 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
     return ftp_active_printf(env, "501 Usage: RNTO <PATH>\r\n");
   }
 
+  if(!env->rename_path[0]) {
+    return ftp_active_printf(env, "503 Bad sequence of commands\r\n");
+  }
+
   if(stat(env->rename_path, &st)) {
+    env->rename_path[0] = '\0';
     return ftp_perror(env);
   }
 
@@ -916,6 +922,7 @@ ftp_cmd_RNTO(ftp_env_t *env, const char* arg) {
     return ftp_perror(env);
   }
 
+  env->rename_path[0] = '\0';
   return ftp_active_printf(env, "226 Path renamed\r\n");
 }
 
