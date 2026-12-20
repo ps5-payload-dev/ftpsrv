@@ -616,7 +616,9 @@ ftp_cmd_MLSD(ftp_env_t *env, const char *arg) {
     strftime(timebuf, sizeof(timebuf), "%Y%m%d%H%M%S", &tm);
 
     ftp_data_printf(env, "type=%s;size=%llu;modify=%s; %s\r\n",
-		    S_ISDIR(statbuf.st_mode) ? "dir" : "file",
+		    !strcmp(ent->d_name, ".")  ? "cdir" :
+		    !strcmp(ent->d_name, "..") ? "pdir" :
+		    S_ISDIR(statbuf.st_mode)   ? "dir"  : "file",
 		    (unsigned long long)statbuf.st_size, timebuf, ent->d_name);
   }
 
