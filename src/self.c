@@ -96,6 +96,10 @@ sha256sum(int fd, uint8_t hash[SHA256_BLOCK_SIZE]) {
     if((n=pread(fd, buf, sizeof(buf), off)) < 0) {
       return -1;
     }
+    if(!n) {
+      errno = EIO;
+      return -1;
+    }
     sha256_update(&sha256, buf, n);
     off += n;
   }
