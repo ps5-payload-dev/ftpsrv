@@ -22,8 +22,6 @@ along with this program; see the file COPYING. If not, see
 #include <sys/sysctl.h>
 #include <sys/syscall.h>
 
-#include <ps4/kernel.h>
-
 #include "srv.h"
 #include "log.h"
 
