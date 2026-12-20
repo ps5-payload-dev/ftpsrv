@@ -765,7 +765,7 @@ ftp_cmd_RETR_fd(ftp_env_t *env, int fd, off_t off) {
     return ftp_perror(env);
   }
 
-  if(io_ncopy(fd, env->data_fd, st.st_size - off)) {
+  if(io_ncopy(fd, env->data_fd, off < st.st_size ? st.st_size - off : 0)) {
     err = ftp_perror(env);
     ftp_data_close(env);
     return err;
