@@ -575,7 +575,8 @@ ftp_cmd_MKD(ftp_env_t *env, const char* arg) {
  **/
 int
 ftp_cmd_MLSD(ftp_env_t *env, const char *arg) {
-  char pathbuf[PATH_MAX*3];
+  char pathbuf[PATH_MAX*2];
+  char p[PATH_MAX];
   struct stat statbuf;
   struct dirent *ent;
   char timebuf[20];
@@ -583,7 +584,11 @@ ftp_cmd_MLSD(ftp_env_t *env, const char *arg) {
   DIR *dir;
   int err;
 
-  if(!(dir=opendir(env->cwd))) {
+  if(ftp_abspath(env, p, arg)) {
+    return ftp_perror(env);
+  }
+
+  if(!(dir=opendir(p))) {
     return ftp_perror(env);
   }
 
@@ -595,7 +600,7 @@ ftp_cmd_MLSD(ftp_env_t *env, const char *arg) {
 
   ftp_active_printf(env, "150 Opening data transfer\r\n");
   while((ent=readdir(dir))) {
-    snprintf(pathbuf, sizeof(pathbuf), "/%s/%s", env->cwd, ent->d_name);
+    snprintf(pathbuf, sizeof(pathbuf), "%s/%s", p, ent->d_name);
     if(stat(pathbuf, &statbuf) != 0) {
       continue;
     }
