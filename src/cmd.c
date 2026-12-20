@@ -529,12 +529,17 @@ ftp_cmd_LIST(ftp_env_t *env, const char* arg) {
     ftp_mode_string(statbuf.st_mode, modebuf);
     gmtime_r(&statbuf.st_mtim.tv_sec, &tm);
     strftime(timebuf, sizeof(timebuf), "%b %d %H:%M", &tm);
-    ftp_data_printf(env, "%s %lu %lu %lu %llu %s %s\r\n", modebuf,
-		    (unsigned long)statbuf.st_nlink,
-		    (unsigned long)statbuf.st_uid,
-		    (unsigned long)statbuf.st_gid,
-		    (unsigned long long)statbuf.st_size,
-		    timebuf, ent->d_name);
+    if(ftp_data_printf(env, "%s %lu %lu %lu %llu %s %s\r\n", modebuf,
+		       (unsigned long)statbuf.st_nlink,
+		       (unsigned long)statbuf.st_uid,
+		       (unsigned long)statbuf.st_gid,
+		       (unsigned long long)statbuf.st_size,
+		       timebuf, ent->d_name)) {
+      err = ftp_active_printf(env, "426 Connection closed; transfer aborted\r\n");
+      ftp_data_close(env);
+      closedir(dir);
+      return err;
+    }
   }
 
   if(ftp_data_close(env)) {
@@ -615,11 +620,17 @@ ftp_cmd_MLSD(ftp_env_t *env, const char *arg) {
     gmtime_r(&statbuf.st_mtim.tv_sec, &tm);
     strftime(timebuf, sizeof(timebuf), "%Y%m%d%H%M%S", &tm);
 
-    ftp_data_printf(env, "type=%s;size=%llu;modify=%s; %s\r\n",
-		    !strcmp(ent->d_name, ".")  ? "cdir" :
-		    !strcmp(ent->d_name, "..") ? "pdir" :
-		    S_ISDIR(statbuf.st_mode)   ? "dir"  : "file",
-		    (unsigned long long)statbuf.st_size, timebuf, ent->d_name);
+    if(ftp_data_printf(env, "type=%s;size=%llu;modify=%s; %s\r\n",
+		       !strcmp(ent->d_name, ".")  ? "cdir" :
+		       !strcmp(ent->d_name, "..") ? "pdir" :
+		       S_ISDIR(statbuf.st_mode)   ? "dir"  : "file",
+		       (unsigned long long)statbuf.st_size, timebuf,
+		       ent->d_name)) {
+      err = ftp_active_printf(env, "426 Connection closed; transfer aborted\r\n");
+      ftp_data_close(env);
+      closedir(dir);
+      return err;
+    }
   }
 
   if(ftp_data_close(env)) {
