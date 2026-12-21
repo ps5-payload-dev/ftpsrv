@@ -586,6 +586,67 @@ ftp_cmd_LIST(ftp_env_t *env, const char* arg) {
 
 
 /**
+ * List filenames only (NLST).
+ **/
+int
+ftp_cmd_NLST(ftp_env_t *env, const char* arg) {
+  char p[PATH_MAX];
+  struct dirent *ent;
+  DIR *dir;
+  int err;
+
+  while(arg[0] == '-') {
+    while(arg[0] && arg[0] != ' ') {
+      arg++;
+    }
+    while(arg[0] == ' ') {
+      arg++;
+    }
+  }
+
+  if(ftp_abspath(env, p, arg)) {
+    return ftp_perror(env);
+  }
+
+  if(!(dir=opendir(p))) {
+    return ftp_perror(env);
+  }
+
+  if(ftp_data_open(env)) {
+    err = ftp_perror(env);
+    closedir(dir);
+    return err;
+  }
+
+  ftp_active_printf(env, "150 Opening data transfer\r\n");
+
+  while((ent=readdir(dir))) {
+    if(!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, "..")) {
+      continue;
+    }
+    if(ftp_data_printf(env, "%s\r\n", ent->d_name)) {
+      err = ftp_active_printf(env, "426 Connection closed; transfer aborted\r\n");
+      ftp_data_close(env);
+      closedir(dir);
+      return err;
+    }
+  }
+
+  if(ftp_data_close(env)) {
+    err = ftp_perror(env);
+    closedir(dir);
+    return err;
+  }
+
+  if(closedir(dir)) {
+    return ftp_perror(env);
+  }
+
+  return ftp_active_printf(env, "226 Transfer complete\r\n");
+}
+
+
+/**
  * Create a new directory at a given path.
  **/
 int
