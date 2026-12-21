@@ -61,6 +61,7 @@ static ftp_command_t commands[] = {
   {"LIST", ftp_cmd_LIST},
   {"MKD",  ftp_cmd_MKD},
   {"MLSD", ftp_cmd_MLSD},
+  {"NLST", ftp_cmd_NLST},
   {"NOOP", ftp_cmd_NOOP},
   {"PASV", ftp_cmd_PASV},
   {"PORT", ftp_cmd_PORT},
