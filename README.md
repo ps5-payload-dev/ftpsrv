@@ -11,10 +11,17 @@ PS4 and PS5 (executed without prepending SITE). In particular:
  - MTRW - remount /system and /system_ex with write permissions.
  - SELF - toggle on-the-fly SELF to ELF decryption (enabled by default).
 
-Note: the SELF command operates on induvidual connections so use e.g.,
+SELF conversion starts enabled on each connection. The `SELF` command toggles
+it for that connection, so a fresh connection can download a converted ELF
+without sending `SELF`. For example:
 ```console
-john@localhost:ftpsrv$ curl -o libkernel.sprx -Q SELF ftp://ps5:2121/system/common/lib/libkernel.sprx
+john@localhost:ftpsrv$ curl -o libkernel.elf ftp://ps5:2121/system/common/lib/libkernel.sprx
 ```
+
+### PS5 firmware 14.23
+The PS5 build supports SELF conversion on firmware 14.23 starting with v0.23.
+When building from source, use a ps5-payload-sdk revision that recognizes
+firmware `0x14230000`. A working ELF loader is still required to start ftpsrv.
 
 ## Building for the PS4
 Assuming you have the [ps4-payload-sdk][sdk-ps4] installed on a POSIX machine,
